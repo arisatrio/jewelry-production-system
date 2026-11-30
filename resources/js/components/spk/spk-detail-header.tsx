@@ -398,11 +398,10 @@ export function SpkDetailLayout({
                             ) : null}
                             {publicShareUrl ? (
                                 <SpkWhatsappShareLink
-                                    className="spkHeaderActionBtn spkHeaderTextActionBtn spkHeaderActionBtn--whatsapp"
+                                    className="spkHeaderActionBtn"
                                     production={production}
                                     item={item}
                                     shareUrl={publicShareUrl}
-                                    iconSize={16}
                                 />
                             ) : null}
                             {polesChromeComplete ? (
