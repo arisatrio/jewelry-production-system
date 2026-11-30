@@ -2,15 +2,14 @@ import { router } from '@inertiajs/react';
 import { useState, type ReactNode } from 'react';
 import { toast } from 'sonner';
 import deleteIcon from '@ui5/webcomponents-icons/dist/delete.js';
-import barCodeIcon from '@ui5/webcomponents-icons/dist/bar-code.js';
-import paperPlaneIcon from '@ui5/webcomponents-icons/dist/paper-plane.js';
 import acceptIcon from '@ui5/webcomponents-icons/dist/accept.js';
-import declineIcon from '@ui5/webcomponents-icons/dist/decline.js';
+import chainLinkIcon from '@ui5/webcomponents-icons/dist/chain-link.js';
 import editIcon from '@ui5/webcomponents-icons/dist/edit.js';
+import navBackIcon from '@ui5/webcomponents-icons/dist/nav-back.js';
 import navigationLeftIcon from '@ui5/webcomponents-icons/dist/navigation-left-arrow.js';
 import navigationRightIcon from '@ui5/webcomponents-icons/dist/navigation-right-arrow.js';
-import pictureIcon from '@ui5/webcomponents-icons/dist/picture.js';
 import printIcon from '@ui5/webcomponents-icons/dist/print.js';
+import { Repeat } from 'lucide-react';
 import { Button } from '@ui5/webcomponents-react/Button';
 import { Icon } from '@ui5/webcomponents-react/Icon';
 import ProductionController from '@/actions/App/Http/Controllers/ProductionController';
@@ -28,9 +27,13 @@ import {
     SpkApprovalTimelinePanel,
     type SpkApprovalTimelineEvent,
 } from '@/components/spk/spk-approval-timeline-panel';
+import { SpkBarcode } from '@/components/spk/spk-barcode';
 import { SpkBarcodeDialog } from '@/components/spk/spk-barcode-dialog';
 import { SpkChangeProductionTypeDialog } from '@/components/spk/spk-change-production-type-dialog';
-import { SpkShareLinkDialog } from '@/components/spk/spk-share-link-dialog';
+import {
+    SpkShareLinkDialog,
+    SpkWhatsappShareLink,
+} from '@/components/spk/spk-share-link-dialog';
 import { SpkCraftsmanReportSection } from '@/components/spk/spk-craftsman-report-section';
 import { SpkGoldReportTable } from '@/components/spk/spk-gold-report-table';
 import {
@@ -237,24 +240,6 @@ export function SpkDetailLayout({
         }
     };
 
-    const openItemImage = (): void => {
-        const imageUrl = item.imageUrl?.trim() ?? '';
-
-        if (imageUrl === '') {
-            window.alert('Gambar item belum tersedia untuk SPK ini.');
-
-            return;
-        }
-
-        const imageWindow = window.open(imageUrl, '_blank', 'noopener,noreferrer');
-
-        if (!imageWindow) {
-            window.alert(
-                'Gagal membuka gambar. Izinkan pop-up untuk situs ini, lalu coba lagi.',
-            );
-        }
-    };
-
     const openEditForm = (): void => {
         router.visit(spkForm.url(Number(production.id)));
     };
@@ -294,51 +279,72 @@ export function SpkDetailLayout({
             <div className="spkTopBarCard">
                 <div className="spkTopBarMain">
                     <div className="spkTopBarLeft">
-                        <div className="spkDocTitleBlock">
-                            <div className="spkDocTitleRow">
-                                <h1 className="spkDocTitle">
-                                    {production.produksiNo}
-                                </h1>
-                                <SpkTypeBadge
-                                    type={production.tipeProduksi}
-                                />
-                                {orderPriorityLabel !== '' && orderPriorityLevel ? (
-                                    <span
-                                        className={`spkPriorityLabel spkPriorityLabel--${orderPriorityLevel}`}
-                                    >
-                                        {orderPriorityLabel}
-                                    </span>
-                                ) : null}
-                                {isOverdue ? (
-                                    <span className="spkOverdueLabel">
-                                        OVERDUE
-                                    </span>
-                                ) : null}
-                            </div>
-                        </div>
-
-                        <div
-                            className="spkStatusPipeline"
-                            aria-label="Status SPK"
-                        >
-                            {statusStages.map((stage, index) => (
-                                <div
-                                    key={stage.key}
-                                    className={[
-                                        'spkStatusStage',
-                                        index === activeStageIndex
-                                            ? 'is-active'
-                                            : '',
-                                        index < activeStageIndex
-                                            ? 'is-done'
-                                            : '',
-                                    ]
-                                        .filter(Boolean)
-                                        .join(' ')}
+                        <div className="spkTopBarLeftInner">
+                            {detailUrl !== '' ? (
+                                <button
+                                    type="button"
+                                    className="spkTopBarBarcodeBtn"
+                                    aria-label="QR Code"
+                                    title="QR Code — klik untuk memperbesar"
+                                    onClick={() => setBarcodeOpen(true)}
                                 >
-                                    {stage.label}
+                                    <SpkBarcode
+                                        value={detailUrl}
+                                        label={production.produksiNo}
+                                        size={84}
+                                        asLink={false}
+                                    />
+                                </button>
+                            ) : null}
+                            <div className="spkTopBarLeftContent">
+                                <div className="spkDocTitleBlock">
+                                    <div className="spkDocTitleRow">
+                                        <h1 className="spkDocTitle">
+                                            {production.produksiNo}
+                                        </h1>
+                                        <SpkTypeBadge
+                                            type={production.tipeProduksi}
+                                        />
+                                        {orderPriorityLabel !== '' &&
+                                        orderPriorityLevel ? (
+                                            <span
+                                                className={`spkPriorityLabel spkPriorityLabel--${orderPriorityLevel}`}
+                                            >
+                                                {orderPriorityLabel}
+                                            </span>
+                                        ) : null}
+                                        {isOverdue ? (
+                                            <span className="spkOverdueLabel">
+                                                OVERDUE
+                                            </span>
+                                        ) : null}
+                                    </div>
                                 </div>
-                            ))}
+
+                                <div
+                                    className="spkStatusPipeline"
+                                    aria-label="Status SPK"
+                                >
+                                    {statusStages.map((stage, index) => (
+                                        <div
+                                            key={stage.key}
+                                            className={[
+                                                'spkStatusStage',
+                                                index === activeStageIndex
+                                                    ? 'is-active'
+                                                    : '',
+                                                index < activeStageIndex
+                                                    ? 'is-done'
+                                                    : '',
+                                            ]
+                                                .filter(Boolean)
+                                                .join(' ')}
+                                        >
+                                            {stage.label}
+                                        </div>
+                                    ))}
+                                </div>
+                            </div>
                         </div>
                     </div>
 
@@ -377,11 +383,27 @@ export function SpkDetailLayout({
                                 <button
                                     type="button"
                                     className="spkHeaderActionBtn spkHeaderActionBtn--brand spkHeaderTextActionBtn"
+                                    aria-label="Ubah ke Pesanan"
                                     title="Ubah tipe produksi ke Pesanan"
                                     onClick={() => setProductionTypeOpen(true)}
                                 >
+                                    <Repeat
+                                        size={16}
+                                        strokeWidth={2}
+                                        className="spkHeaderTextActionBtnLucide"
+                                        aria-hidden
+                                    />
                                     Ubah ke Pesanan
                                 </button>
+                            ) : null}
+                            {publicShareUrl ? (
+                                <SpkWhatsappShareLink
+                                    className="spkHeaderActionBtn spkHeaderTextActionBtn spkHeaderActionBtn--whatsapp"
+                                    production={production}
+                                    item={item}
+                                    shareUrl={publicShareUrl}
+                                    iconSize={16}
+                                />
                             ) : null}
                             {polesChromeComplete ? (
                                 <button
@@ -407,30 +429,11 @@ export function SpkDetailLayout({
                             <button
                                 type="button"
                                 className="spkHeaderActionBtn"
-                                aria-label="Edit"
-                                title="Edit SPK"
-                                disabled={approval?.canEdit === false}
-                                onClick={openEditForm}
-                            >
-                                <Icon name={editIcon} mode="Decorative" />
-                            </button>
-                            <button
-                                type="button"
-                                className="spkHeaderActionBtn"
                                 aria-label="Print"
                                 title="Preview Print"
                                 onClick={openPrintPreview}
                             >
                                 <Icon name={printIcon} mode="Decorative" />
-                            </button>
-                            <button
-                                type="button"
-                                className="spkHeaderActionBtn"
-                                aria-label="QR Code"
-                                title="QR Code"
-                                onClick={() => setBarcodeOpen(true)}
-                            >
-                                <Icon name={barCodeIcon} mode="Decorative" />
                             </button>
                             {publicShareUrl ? (
                                 <button
@@ -441,7 +444,7 @@ export function SpkDetailLayout({
                                     onClick={() => setShareOpen(true)}
                                 >
                                     <Icon
-                                        name={paperPlaneIcon}
+                                        name={chainLinkIcon}
                                         mode="Decorative"
                                     />
                                 </button>
@@ -449,16 +452,12 @@ export function SpkDetailLayout({
                             <button
                                 type="button"
                                 className="spkHeaderActionBtn"
-                                aria-label="Gambar"
-                                title={
-                                    item.imageUrl
-                                        ? 'Buka gambar di tab baru'
-                                        : 'Gambar belum tersedia'
-                                }
-                                disabled={!item.imageUrl}
-                                onClick={openItemImage}
+                                aria-label="Edit"
+                                title="Edit SPK"
+                                disabled={approval?.canEdit === false}
+                                onClick={openEditForm}
                             >
-                                <Icon name={pictureIcon} mode="Decorative" />
+                                <Icon name={editIcon} mode="Decorative" />
                             </button>
                             {approval?.canDelete ? (
                                 <button
@@ -473,12 +472,13 @@ export function SpkDetailLayout({
                             ) : null}
                             <button
                                 type="button"
-                                className="spkHeaderActionBtn spkHeaderActionBtn--danger"
-                                aria-label="Tutup"
-                                title="Tutup"
+                                className="spkHeaderActionBtn spkHeaderTextActionBtn"
+                                aria-label="Kembali"
+                                title="Kembali"
                                 onClick={closeDetail}
                             >
-                                <Icon name={declineIcon} mode="Decorative" />
+                                <Icon name={navBackIcon} mode="Decorative" />
+                                Kembali
                             </button>
                         </div>
                     </div>
