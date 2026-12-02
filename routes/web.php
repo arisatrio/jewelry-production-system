@@ -578,6 +578,10 @@ Route::middleware(['auth'])->group(function () {
 
         Route::get('barang-jadi', [InventoryBarangJadiController::class, 'index'])
             ->name('barang-jadi.index');
+        Route::get('barang-jadi/plu-sync/preview', [InventoryBarangJadiController::class, 'previewPluSync'])
+            ->name('barang-jadi.plu-sync.preview');
+        Route::post('barang-jadi/plu-sync', [InventoryBarangJadiController::class, 'applyPluSync'])
+            ->name('barang-jadi.plu-sync.apply');
     });
 
     Route::prefix('master-data')->name('master-data.')->group(function () {

@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\Production;
 use App\Support\FakturBarangJadiReceiptService;
 use App\Support\InventoryPluSkuLookup;
+use App\Support\InventoryPluSpkSyncService;
 use App\Support\RequestOrderRepository;
 use App\Support\SpkApprovalRoles;
 use App\Support\SpkDashboardAnalytics;
@@ -13,6 +14,7 @@ use App\Support\SpkProcessMapper;
 use App\Support\SpkProductionListItemPresentation;
 use App\Support\SpkService;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
@@ -21,6 +23,8 @@ use Inertia\Response;
 
 class InventoryBarangJadiController extends Controller
 {
+    private const DEFAULT_PLU_STATUS = 'sudah';
+
     /**
      * Daftar SPK produksi selesai (DONE Rangka & DONE Barang Jadi).
      */
@@ -30,7 +34,7 @@ class InventoryBarangJadiController extends Controller
         $perPage = $request->integer('per_page', 50);
         $perPage = in_array($perPage, [10, 25, 50, 100], true) ? $perPage : 50;
         $statusKinds = $this->resolveStatusKinds($request->input('status'));
-        $pluStatus = $this->resolvePluStatus($request->input('plu_status'));
+        $pluStatus = $this->resolvePluStatus($request);
         $skuStatus = $this->resolveSkuStatus($request->input('sku_status'));
         $analytics = new SpkDashboardAnalytics;
         $lookup = app(InventoryPluSkuLookup::class);
@@ -61,16 +65,18 @@ class InventoryBarangJadiController extends Controller
                         ->orWhere('plu', 'like', "%{$search}%");
                 });
             })
-            ->orderByDesc('row_id')
+            ->tap(function (Builder $query) use ($lookup): void {
+                $lookup->applyInventoryInputDateOrdering($query);
+            })
             ->paginate($perPage)
             ->withQueryString();
 
         $productions = $page->getCollection();
-        $skuFromPluByPlu = app(InventoryPluSkuLookup::class)->presentationsByPlu(
-            $productions->map(fn (Production $production): ?string => filled($production->plu)
-                ? trim((string) $production->plu)
-                : null),
-        );
+        $plusOnPage = $productions->map(fn (Production $production): ?string => filled($production->plu)
+            ? trim((string) $production->plu)
+            : null);
+        $skuFromPluByPlu = $lookup->presentationsByPlu($plusOnPage);
+        $inventoryInputDateByPlu = $lookup->inputDatesByPlu($plusOnPage);
         $requestOrdersByDocNo = app(RequestOrderRepository::class)->rowsByDocNos(array_values(
             $productions
                 ->where('spk_type', 'Pesanan')
@@ -89,7 +95,7 @@ class InventoryBarangJadiController extends Controller
             $productions->pluck('row_id')->map(fn (mixed $id): int => (int) $id)->all(),
         );
 
-        $page->through(function (Production $production) use ($skuFromPluByPlu, $requestOrdersByDocNo, $lastProcessDates, $processMapper, $doneKinds, $statusLabels, $fakturDetailsByRowId): array {
+        $page->through(function (Production $production) use ($skuFromPluByPlu, $inventoryInputDateByPlu, $requestOrdersByDocNo, $lastProcessDates, $processMapper, $doneKinds, $statusLabels, $fakturDetailsByRowId): array {
             $item = SpkProductionListItemPresentation::forProduction($production);
 
             $plu = filled($production->plu) ? trim((string) $production->plu) : null;
@@ -153,6 +159,9 @@ class InventoryBarangJadiController extends Controller
                     $production,
                     $fakturDetailsByRowId[$rowId] ?? null,
                 ),
+                'inventoryInputDate' => $plu !== null && $plu !== ''
+                    ? ($inventoryInputDateByPlu[$plu] ?? null)
+                    : null,
             ];
         });
 
@@ -167,6 +176,8 @@ class InventoryBarangJadiController extends Controller
             'skuSummary' => $skuSummary,
             'skuCompareAvailable' => $lookup->canCompareSkuByPlu(),
             'canAssignSku' => SpkApprovalRoles::canEditDraft($request->user()),
+            'canSyncPlu' => SpkApprovalRoles::canEditDraft($request->user())
+                && app(InventoryPluSpkSyncService::class)->isAvailable(),
             'filters' => [
                 'search' => $search,
                 'per_page' => $perPage,
@@ -186,6 +197,43 @@ class InventoryBarangJadiController extends Controller
                     ->all(),
             ],
         ]);
+    }
+
+    public function previewPluSync(Request $request): JsonResponse
+    {
+        $this->authorizePluSync($request);
+
+        return response()->json(
+            app(InventoryPluSpkSyncService::class)->preview(),
+        );
+    }
+
+    public function applyPluSync(Request $request): JsonResponse
+    {
+        $this->authorizePluSync($request);
+
+        $validated = $request->validate([
+            'row_ids' => ['required', 'array', 'min:1'],
+            'row_ids.*' => ['integer', 'min:1'],
+        ]);
+
+        $result = app(InventoryPluSpkSyncService::class)->apply(
+            $validated['row_ids'],
+            $request->user()?->name ?? 'system',
+        );
+
+        return response()->json($result);
+    }
+
+    private function authorizePluSync(Request $request): void
+    {
+        if (! SpkApprovalRoles::canEditDraft($request->user())) {
+            abort(403);
+        }
+
+        if (! app(InventoryPluSpkSyncService::class)->isAvailable()) {
+            abort(404);
+        }
     }
 
     /**
@@ -512,13 +560,23 @@ class InventoryBarangJadiController extends Controller
         return $spkSkuId !== $inventorySkuId ? 'SKU Tidak Sama' : null;
     }
 
-    private function resolvePluStatus(mixed $input): ?string
+    private function resolvePluStatus(Request $request): ?string
     {
+        if (! $request->has('plu_status')) {
+            return self::DEFAULT_PLU_STATUS;
+        }
+
+        $input = $request->input('plu_status');
+
         if (! is_string($input)) {
             return null;
         }
 
         $value = trim($input);
+
+        if ($value === '' || $value === 'all') {
+            return null;
+        }
 
         return in_array($value, ['belum', 'sudah'], true) ? $value : null;
     }

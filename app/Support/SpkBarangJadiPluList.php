@@ -3,7 +3,6 @@
 namespace App\Support;
 
 use App\Models\Production;
-use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 
@@ -161,91 +160,20 @@ class SpkBarangJadiPluList
      */
     private function applyInventoryInputDates(array &$rows): void
     {
-        if (! $this->pluSkuLookup->tableAvailable() || $rows === []) {
+        if ($rows === []) {
             return;
         }
 
-        $pluColumn = $this->pluSkuLookup->pluColumnName();
-
-        if ($pluColumn === null) {
-            return;
-        }
-
-        $dateColumn = $this->resolveInventoryInputDateColumn();
-
-        if ($dateColumn === null) {
-            return;
-        }
-
-        $plus = collect($rows)
-            ->pluck('plu')
-            ->filter(fn (mixed $plu): bool => is_string($plu) && trim($plu) !== '')
-            ->map(fn (string $plu): string => trim($plu))
-            ->unique()
-            ->values()
-            ->all();
-
-        if ($plus === []) {
-            return;
-        }
-
-        $query = DB::connection(self::INVENTORY_CONNECTION)
-            ->table(self::INVENTORY_TABLE)
-            ->whereIn($pluColumn, $plus);
-
-        if ($this->pluSkuLookup->hasColumn('is_deleted')) {
-            $query->where('is_deleted', 0);
-        }
-
-        if ($this->pluSkuLookup->hasColumn('row_id')) {
-            $query->orderByDesc('row_id');
-        }
-
-        /** @var array<string, string|null> $inputDateByPlu */
-        $inputDateByPlu = [];
-
-        foreach ($query->get([$pluColumn, $dateColumn]) as $record) {
-            $plu = trim((string) ($record->{$pluColumn} ?? ''));
-
-            if ($plu === '' || isset($inputDateByPlu[$plu])) {
-                continue;
-            }
-
-            $inputDateByPlu[$plu] = $this->formatInventoryInputDate($record->{$dateColumn} ?? null);
-        }
+        $inputDateByPlu = $this->pluSkuLookup->inputDatesByPlu(
+            collect($rows)->pluck('plu')->all(),
+        );
 
         foreach ($rows as &$row) {
             $plu = trim((string) ($row['plu'] ?? ''));
-            $row['inventoryInputDate'] = $inputDateByPlu[$plu] ?? null;
+            $row['inventoryInputDate'] = $plu !== '' ? ($inputDateByPlu[$plu] ?? null) : null;
         }
 
         unset($row);
-    }
-
-    private function resolveInventoryInputDateColumn(): ?string
-    {
-        if ($this->pluSkuLookup->hasColumn('created_at')) {
-            return 'created_at';
-        }
-
-        if ($this->pluSkuLookup->hasColumn('created_date')) {
-            return 'created_date';
-        }
-
-        return null;
-    }
-
-    private function formatInventoryInputDate(mixed $value): ?string
-    {
-        if ($value === null || $value === '') {
-            return null;
-        }
-
-        try {
-            return Carbon::parse((string) $value)->format('d-M-Y');
-        } catch (\Throwable) {
-            return null;
-        }
     }
 
     /**

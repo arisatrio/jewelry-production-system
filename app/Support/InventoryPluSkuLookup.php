@@ -2,7 +2,10 @@
 
 namespace App\Support;
 
+use App\Models\Production;
 use App\Models\SkuMaster;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
@@ -149,6 +152,106 @@ class InventoryPluSkuLookup
         ];
     }
 
+    /**
+     * Tanggal input inventory terbaru per PLU (format d-M-Y).
+     *
+     * @param  Collection<int, string|null>|list<string|null>  $plus
+     * @return array<string, string|null>
+     */
+    public function inputDatesByPlu(Collection|array $plus): array
+    {
+        $pluColumn = $this->pluColumn();
+
+        if ($pluColumn === null || ! $this->tableAvailable()) {
+            return [];
+        }
+
+        $dateColumn = $this->resolveInventoryInputDateColumn();
+
+        if ($dateColumn === null) {
+            return [];
+        }
+
+        $normalizedPlus = collect($plus)
+            ->filter(fn (mixed $plu): bool => filled($plu))
+            ->map(fn (mixed $plu): string => trim((string) $plu))
+            ->filter(fn (string $plu): bool => $plu !== '')
+            ->unique()
+            ->values()
+            ->all();
+
+        if ($normalizedPlus === []) {
+            return [];
+        }
+
+        $query = DB::connection(self::CONNECTION)
+            ->table(self::TABLE)
+            ->whereIn($pluColumn, $normalizedPlus);
+
+        if ($this->hasColumn('is_deleted')) {
+            $query->where('is_deleted', 0);
+        }
+
+        if ($this->hasColumn('row_id')) {
+            $query->orderByDesc('row_id');
+        }
+
+        /** @var array<string, string|null> $inputDateByPlu */
+        $inputDateByPlu = [];
+
+        foreach ($query->get([$pluColumn, $dateColumn]) as $record) {
+            $plu = trim((string) ($record->{$pluColumn} ?? ''));
+
+            if ($plu === '' || isset($inputDateByPlu[$plu])) {
+                continue;
+            }
+
+            $inputDateByPlu[$plu] = $this->formatInventoryInputDate($record->{$dateColumn} ?? null);
+        }
+
+        return $inputDateByPlu;
+    }
+
+    /**
+     * Urutkan SPK terbaru diinput inventory dulu (tanggal inventory desc, null di akhir).
+     *
+     * @param  Builder<Production>  $query
+     */
+    public function applyInventoryInputDateOrdering(Builder $query): void
+    {
+        $qualifiedTable = $this->qualifiedTableName();
+        $pluColumn = $this->pluColumn();
+        $dateColumn = $this->resolveInventoryInputDateColumn();
+
+        if ($qualifiedTable === null || $pluColumn === null || $dateColumn === null) {
+            $query->orderByDesc('row_id');
+
+            return;
+        }
+
+        [$database, $table] = array_pad(explode('.', $qualifiedTable, 2), 2, null);
+
+        if ($database === null || $table === null) {
+            $query->orderByDesc('row_id');
+
+            return;
+        }
+
+        $deletedClause = $this->hasColumn('is_deleted') ? ' AND inv.is_deleted = 0' : '';
+        $rowIdOrder = $this->hasColumn('row_id') ? ' ORDER BY inv.row_id DESC' : " ORDER BY inv.`{$dateColumn}` DESC";
+
+        $inventoryInputAt = '(SELECT inv.`'.$dateColumn.'` FROM `'.$database.'`.`'.$table.'` AS inv'
+            .' WHERE TRIM(inv.`'.$pluColumn.'`) = TRIM(`'.(new Production)->getTable().'`.`plu`)'
+            ." AND TRIM(IFNULL(inv.`{$pluColumn}`, '')) <> ''"
+            .$deletedClause
+            .$rowIdOrder
+            .' LIMIT 1)';
+
+        $query->orderByRaw("{$inventoryInputAt} IS NULL ASC")
+            ->orderByRaw("{$inventoryInputAt} DESC")
+            ->orderByDesc('row_id');
+    }
+
     public function canCompareSkuByPlu(): bool
     {
         return $this->tableAvailable()
@@ -218,5 +321,31 @@ class InventoryPluSkuLookup
         }
 
         return null;
+    }
+
+    private function resolveInventoryInputDateColumn(): ?string
+    {
+        if ($this->hasColumn('created_at')) {
+            return 'created_at';
+        }
+
+        if ($this->hasColumn('created_date')) {
+            return 'created_date';
+        }
+
+        return null;
+    }
+
+    private function formatInventoryInputDate(mixed $value): ?string
+    {
+        if ($value === null || $value === '') {
+            return null;
+        }
+
+        try {
+            return Carbon::parse((string) $value)->format('d-M-Y');
+        } catch (\Throwable) {
+            return null;
+        }
     }
 }

@@ -4,10 +4,12 @@ import { toast } from 'sonner';
 import filterIcon from '@ui5/webcomponents-icons/dist/filter.js';
 import listIcon from '@ui5/webcomponents-icons/dist/list.js';
 import searchIcon from '@ui5/webcomponents-icons/dist/search.js';
+import synchronizeIcon from '@ui5/webcomponents-icons/dist/synchronize.js';
 import { Button } from '@ui5/webcomponents-react/Button';
 import { Icon } from '@ui5/webcomponents-react/Icon';
 import { MessageStrip } from '@ui5/webcomponents-react/MessageStrip';
 import { useEffect, useMemo } from 'react';
+import { InventoryBarangJadiPluSyncDialog } from '@/components/inventory/inventory-barang-jadi-plu-sync-dialog';
 import {
     SpkAssignSkuDialog,
     type SpkAssignSkuDialogRow,
@@ -52,11 +54,6 @@ type BarangJadiRow = {
     requestStockDrkNo: string | null;
     orderType: string | null;
     plu: string | null;
-    skuFromPlu: {
-        typeSkuLabel: string | null;
-        itemDescription: string | null;
-        skuAssigned: boolean;
-    } | null;
     spkImageUrl: string | null;
     typeSkuLabel: string | null;
     itemDescription: string | null;
@@ -70,6 +67,7 @@ type BarangJadiRow = {
     prosesTerakhirCompleted: boolean | null;
     status: string;
     deliveryDate: string | null;
+    inventoryInputDate: string | null;
 };
 
 function isDelivered(row: BarangJadiRow): boolean {
@@ -154,6 +152,7 @@ type InventoryBarangJadiIndexProps = {
     skuSummary: SkuSummary;
     skuCompareAvailable: boolean;
     canAssignSku: boolean;
+    canSyncPlu: boolean;
     filters: {
         search: string;
         per_page: number;
@@ -168,7 +167,36 @@ type InventoryBarangJadiIndexProps = {
 };
 
 const DEFAULT_PER_PAGE = 50;
+const DEFAULT_PLU_STATUS: Exclude<PluStatusFilter, null> = 'sudah';
 const SEARCH_DEBOUNCE_MS = 300;
+
+function pluStatusQueryValue(
+    pluStatus: PluStatusFilter | undefined,
+    hasExplicitPluStatus: boolean,
+): string | undefined {
+    const value = hasExplicitPluStatus ? pluStatus : pluStatus;
+
+    if (value === null) {
+        return 'all';
+    }
+
+    if (value === DEFAULT_PLU_STATUS) {
+        return undefined;
+    }
+
+    return value;
+}
+
+function resolvePluStatusQuery(
+    params: { plu_status?: PluStatusFilter },
+    currentPluStatus: PluStatusFilter,
+): string | undefined {
+    if ('plu_status' in params) {
+        return pluStatusQueryValue(params.plu_status, true);
+    }
+
+    return pluStatusQueryValue(currentPluStatus, false);
+}
 
 export default function InventoryBarangJadiIndex({
     items,
@@ -176,11 +204,13 @@ export default function InventoryBarangJadiIndex({
     skuSummary,
     skuCompareAvailable,
     canAssignSku,
+    canSyncPlu,
     filters,
     filterOptions,
 }: InventoryBarangJadiIndexProps) {
     const [assignSkuRow, setAssignSkuRow] =
         useState<SpkAssignSkuDialogRow | null>(null);
+    const [pluSyncOpen, setPluSyncOpen] = useState(false);
     const [searchQuery, setSearchQuery] = useState(filters.search);
     const [syncedSearch, setSyncedSearch] = useState(filters.search);
 
@@ -230,8 +260,6 @@ export default function InventoryBarangJadiIndex({
     }) => {
         const nextSearch = params.search ?? filters.search;
         const nextStatus = params.status ?? filters.status;
-        const nextPluStatus =
-            'plu_status' in params ? params.plu_status : filters.plu_status;
         const nextSkuStatus =
             'sku_status' in params ? params.sku_status : filters.sku_status;
         const nextPerPage = params.per_page ?? filters.per_page;
@@ -242,7 +270,10 @@ export default function InventoryBarangJadiIndex({
                 query: {
                     search: nextSearch || undefined,
                     status: buildDefaultableFilterQuery(nextStatus, []),
-                    plu_status: nextPluStatus ?? undefined,
+                    plu_status: resolvePluStatusQuery(
+                        params,
+                        filters.plu_status,
+                    ),
                     sku_status: nextSkuStatus ?? undefined,
                     per_page:
                         nextPerPage !== DEFAULT_PER_PAGE
@@ -274,7 +305,7 @@ export default function InventoryBarangJadiIndex({
         visitIndex({
             search: '',
             status: [],
-            plu_status: null,
+            plu_status: DEFAULT_PLU_STATUS,
             sku_status: null,
             page: 1,
         });
@@ -482,6 +513,16 @@ export default function InventoryBarangJadiIndex({
                                 role="group"
                                 aria-label="Aksi tabel"
                             >
+                                {canSyncPlu ? (
+                                    <Button
+                                        design="Emphasized"
+                                        icon={synchronizeIcon}
+                                        className="spkTableHeaderTextBtn--finishing"
+                                        onClick={() => setPluSyncOpen(true)}
+                                    >
+                                        Sinkronisasi PLU
+                                    </Button>
+                                ) : null}
                                 <DropdownMenu
                                     open={filterMenuOpen}
                                     onOpenChange={(open) => {
@@ -703,14 +744,10 @@ export default function InventoryBarangJadiIndex({
                                 label: 'PLU',
                                 value: 'Belum diset',
                                 onRemove: () =>
-                                    visitIndex({ plu_status: null, page: 1 }),
-                            },
-                            filters.plu_status === 'sudah' && {
-                                key: 'plu_status',
-                                label: 'PLU',
-                                value: 'Sudah delivery/set PLU',
-                                onRemove: () =>
-                                    visitIndex({ plu_status: null, page: 1 }),
+                                    visitIndex({
+                                        plu_status: DEFAULT_PLU_STATUS,
+                                        page: 1,
+                                    }),
                             },
                             filters.sku_status === 'beda' && {
                                 key: 'sku_status',
@@ -740,7 +777,6 @@ export default function InventoryBarangJadiIndex({
                                     </th>
                                     <th>Item</th>
                                     <th className="spkTableColCenter">PLU</th>
-                                    <th>SKU (dari PLU)</th>
                                     <th className="spkTableColCenter">
                                         Berat Emas (g)
                                     </th>
@@ -752,6 +788,9 @@ export default function InventoryBarangJadiIndex({
                                     </th>
                                     <th className="spkTableColCenter">
                                         Tanggal Delivery
+                                    </th>
+                                    <th className="spkTableColCenter">
+                                        Tanggal Diinput Inventory
                                     </th>
                                     <th className="spkTableColCenter">
                                         Keterangan
@@ -873,15 +912,6 @@ export default function InventoryBarangJadiIndex({
                                             <td className="spkTableColCenter whitespace-nowrap">
                                                 {row.plu ?? '—'}
                                             </td>
-                                            <td>
-                                                {row.skuFromPlu ? (
-                                                    <SpkTableDescriptionCell
-                                                        row={row.skuFromPlu}
-                                                    />
-                                                ) : (
-                                                    <span>—</span>
-                                                )}
-                                            </td>
                                             <td className="spkTableColCenter tabular-nums whitespace-nowrap">
                                                 {formatWeightGram(
                                                     row.goldWeight,
@@ -906,6 +936,11 @@ export default function InventoryBarangJadiIndex({
                                                     <span className="spkTableBadge spkTableBadge--deliveryPending">
                                                         Belum delivery
                                                     </span>
+                                                )}
+                                            </td>
+                                            <td className="spkTableColCenter whitespace-nowrap">
+                                                {displayListDate(
+                                                    row.inventoryInputDate,
                                                 )}
                                             </td>
                                             <td className="spkTableColCenter whitespace-nowrap">
@@ -971,6 +1006,14 @@ export default function InventoryBarangJadiIndex({
                 }}
                 reloadOnly={['items', 'pluSummary', 'skuSummary']}
                 onAssigned={(message) => {
+                    toast.success(message);
+                }}
+            />
+
+            <InventoryBarangJadiPluSyncDialog
+                open={pluSyncOpen}
+                onOpenChange={setPluSyncOpen}
+                onApplied={(message) => {
                     toast.success(message);
                 }}
             />

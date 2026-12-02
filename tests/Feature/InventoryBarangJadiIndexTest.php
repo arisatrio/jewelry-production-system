@@ -23,10 +23,76 @@ test('inventory barang jadi index page is accessible', function () {
             ->has('skuSummary.skuSesuai')
             ->has('skuCompareAvailable')
             ->has('canAssignSku')
-            ->where('filters.plu_status', null)
+            ->where('filters.plu_status', 'sudah')
             ->where('filters.sku_status', null)
         );
 });
+
+test('inventory barang jadi defaults to sudah delivery or set plu filter', function (string $processStatus) {
+    $token = 'INV-BJ-DEF-'.fake()->unique()->numerify('####');
+
+    $withPlu = Production::factory()->create([
+        'spk_type' => 'Stock',
+        'spk_no' => $token.'-PLU',
+        'status' => 'SPK010',
+        'status_order' => 'NO',
+        'last_process' => 'Poles Rangka',
+        'is_inprocess' => 1,
+        'is_deleted' => 0,
+        'plu' => 'PLU-'.$token,
+    ]);
+
+    $withoutPlu = Production::factory()->create([
+        'spk_type' => 'Stock',
+        'spk_no' => $token.'-NOPLU',
+        'status' => 'SPK010',
+        'status_order' => 'NO',
+        'last_process' => 'Poles Rangka',
+        'is_inprocess' => 1,
+        'is_deleted' => 0,
+        'plu' => null,
+    ]);
+
+    $processIds = [];
+
+    foreach ([$withPlu, $withoutPlu] as $production) {
+        $processIds[] = DB::connection('third')->table('polishframe')->insertGetId([
+            'doc_no' => 'INV-BJ-DEF-PRK-'.$production->row_id,
+            'spk_id' => $production->row_id,
+            'status' => $processStatus,
+            'is_deleted' => 0,
+            'created_date' => now(),
+            'created_by' => 'system',
+        ], 'row_id');
+    }
+
+    try {
+        $this->get(route('inventory.barang-jadi.index', ['search' => $token]))
+            ->assertOk()
+            ->assertInertia(fn ($page) => $page
+                ->where('filters.plu_status', 'sudah')
+                ->has('items.data', 1)
+                ->where('items.data.0.plu', $withPlu->plu)
+            );
+
+        $this->get(route('inventory.barang-jadi.index', [
+            'search' => $token,
+            'plu_status' => 'all',
+        ]))
+            ->assertOk()
+            ->assertInertia(fn ($page) => $page
+                ->where('filters.plu_status', null)
+                ->where('items.total', fn (int $total): bool => $total >= 2)
+            );
+    } finally {
+        DB::connection('third')->table('polishframe')->whereIn('row_id', $processIds)->delete();
+        $withPlu->delete();
+        $withoutPlu->delete();
+    }
+})->with([
+    'poles rangka completed' => ['PRKDONE'],
+    'serahkan jb poles rangka' => ['PRK040'],
+]);
 
 test('inventory barang jadi lists done rangka spk', function (string $processStatus) {
     $production = Production::factory()->create([
@@ -187,6 +253,206 @@ test('inventory barang jadi resolves sku from plu via store inventory', function
         $production->delete();
         DB::connection('second')->table('inventory')->where('row_id', $inventoryRowId)->delete();
         $sku->delete();
+    }
+})->with([
+    'poles rangka completed' => ['PRKDONE'],
+    'serahkan jb poles rangka' => ['PRK040'],
+]);
+
+test('inventory barang jadi defaults sort by latest inventory input date descending', function (string $processStatus) {
+    $lookup = app(InventoryPluSkuLookup::class);
+
+    if (! $lookup->tableAvailable()) {
+        expect(true)->toBeTrue();
+
+        return;
+    }
+
+    $pluColumn = $lookup->pluColumnName();
+
+    if ($pluColumn === null) {
+        expect(true)->toBeTrue();
+
+        return;
+    }
+
+    if (! $lookup->hasColumn('created_at') && ! $lookup->hasColumn('created_date')) {
+        expect(true)->toBeTrue();
+
+        return;
+    }
+
+    $token = 'INV-BJ-SORT-'.fake()->unique()->numerify('####');
+    $olderPlu = 'PLU-SORT-OLD-'.$token;
+    $newerPlu = 'PLU-SORT-NEW-'.$token;
+
+    $buildInventoryInsert = function (string $plu, string $timestamp) use ($lookup, $pluColumn): array {
+        $insert = [$pluColumn => $plu];
+
+        if ($lookup->hasColumn('is_deleted')) {
+            $insert['is_deleted'] = 0;
+        }
+
+        if ($lookup->hasColumn('company_id')) {
+            $insert['company_id'] = 1;
+        }
+
+        foreach (['calc_price' => 0, 'production_cost' => 0, 'markup' => 0] as $column => $value) {
+            if ($lookup->hasColumn($column)) {
+                $insert[$column] = $value;
+            }
+        }
+
+        if ($lookup->hasColumn('created_at')) {
+            $insert['created_at'] = $timestamp;
+        } else {
+            $insert['created_date'] = $timestamp;
+        }
+
+        return $insert;
+    };
+
+    $olderInventoryId = DB::connection('second')->table('inventory')->insertGetId(
+        $buildInventoryInsert($olderPlu, '2026-01-10 10:00:00'),
+    );
+    $newerInventoryId = DB::connection('second')->table('inventory')->insertGetId(
+        $buildInventoryInsert($newerPlu, '2026-06-20 10:00:00'),
+    );
+
+    $newerProduction = Production::factory()->create([
+        'spk_type' => 'Stock',
+        'spk_no' => $token.'-NEW',
+        'status' => 'SPK010',
+        'status_order' => 'NO',
+        'last_process' => 'Poles Rangka',
+        'is_inprocess' => 1,
+        'is_deleted' => 0,
+        'plu' => $newerPlu,
+    ]);
+
+    $olderProduction = Production::factory()->create([
+        'spk_type' => 'Stock',
+        'spk_no' => $token.'-OLD',
+        'status' => 'SPK010',
+        'status_order' => 'NO',
+        'last_process' => 'Poles Rangka',
+        'is_inprocess' => 1,
+        'is_deleted' => 0,
+        'plu' => $olderPlu,
+    ]);
+
+    $processIds = [];
+
+    foreach ([$olderProduction, $newerProduction] as $production) {
+        $processIds[] = DB::connection('third')->table('polishframe')->insertGetId([
+            'doc_no' => 'INV-BJ-SORT-'.$production->row_id,
+            'spk_id' => $production->row_id,
+            'status' => $processStatus,
+            'is_deleted' => 0,
+            'created_date' => now(),
+            'created_by' => 'system',
+        ], 'row_id');
+    }
+
+    try {
+        $this->get(route('inventory.barang-jadi.index', ['search' => $token]))
+            ->assertOk()
+            ->assertInertia(fn ($page) => $page
+                ->has('items.data', 2)
+                ->where('items.data.0.plu', $newerPlu)
+                ->where('items.data.1.plu', $olderPlu)
+            );
+    } finally {
+        DB::connection('third')->table('polishframe')->whereIn('row_id', $processIds)->delete();
+        $olderProduction->delete();
+        $newerProduction->delete();
+        DB::connection('second')->table('inventory')->whereIn('row_id', [$olderInventoryId, $newerInventoryId])->delete();
+    }
+})->with([
+    'poles rangka completed' => ['PRKDONE'],
+    'serahkan jb poles rangka' => ['PRK040'],
+]);
+
+test('inventory barang jadi shows inventory input date from store inventory', function (string $processStatus) {
+    $lookup = app(InventoryPluSkuLookup::class);
+
+    if (! $lookup->tableAvailable()) {
+        expect(true)->toBeTrue();
+
+        return;
+    }
+
+    $pluColumn = $lookup->pluColumnName();
+
+    if ($pluColumn === null) {
+        expect(true)->toBeTrue();
+
+        return;
+    }
+
+    if (! $lookup->hasColumn('created_at') && ! $lookup->hasColumn('created_date')) {
+        expect(true)->toBeTrue();
+
+        return;
+    }
+
+    $plu = 'PLU-BJ-INPUT-'.fake()->numerify('######');
+    $insert = [
+        $pluColumn => $plu,
+    ];
+
+    if ($lookup->hasColumn('is_deleted')) {
+        $insert['is_deleted'] = 0;
+    }
+
+    if ($lookup->hasColumn('company_id')) {
+        $insert['company_id'] = 1;
+    }
+
+    foreach (['calc_price' => 0, 'production_cost' => 0, 'markup' => 0] as $column => $value) {
+        if ($lookup->hasColumn($column)) {
+            $insert[$column] = $value;
+        }
+    }
+
+    if ($lookup->hasColumn('created_at')) {
+        $insert['created_at'] = '2026-09-12 14:00:00';
+    } else {
+        $insert['created_date'] = '2026-09-12 14:00:00';
+    }
+
+    $inventoryRowId = DB::connection('second')->table('inventory')->insertGetId($insert);
+
+    $production = Production::factory()->create([
+        'spk_type' => 'Stock',
+        'status' => 'SPK010',
+        'status_order' => 'NO',
+        'last_process' => 'Poles Rangka',
+        'is_inprocess' => 1,
+        'is_deleted' => 0,
+        'plu' => $plu,
+    ]);
+
+    $processId = DB::connection('third')->table('polishframe')->insertGetId([
+        'doc_no' => 'INV-BJ-INPUT-'.$production->row_id,
+        'spk_id' => $production->row_id,
+        'status' => $processStatus,
+        'is_deleted' => 0,
+        'created_date' => now(),
+        'created_by' => 'system',
+    ], 'row_id');
+
+    try {
+        $this->get(route('inventory.barang-jadi.index', ['search' => $production->spk_no]))
+            ->assertOk()
+            ->assertInertia(fn ($page) => $page
+                ->where('items.data.0.plu', $plu)
+                ->where('items.data.0.inventoryInputDate', '12-Sep-2026')
+            );
+    } finally {
+        DB::connection('third')->table('polishframe')->where('row_id', $processId)->delete();
+        $production->delete();
+        DB::connection('second')->table('inventory')->where('row_id', $inventoryRowId)->delete();
     }
 })->with([
     'poles rangka completed' => ['PRKDONE'],
@@ -506,6 +772,7 @@ test('inventory barang jadi filters by done rangka status', function () {
         $this->get(route('inventory.barang-jadi.index', [
             'search' => $production->spk_no,
             'status' => ['DONE (Rangka)'],
+            'plu_status' => 'all',
         ]))
             ->assertOk()
             ->assertInertia(fn ($page) => $page
