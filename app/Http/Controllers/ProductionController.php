@@ -51,6 +51,7 @@ use App\Support\SkuMasterDescriptionExtractor;
 use App\Support\SkuMasterDiamondMapper;
 use App\Support\SpkApprovalRoles;
 use App\Support\SpkApprovalService;
+use App\Support\SpkBarangJadiPluList;
 use App\Support\SpkChainFulfillment;
 use App\Support\SpkChainReceiptBuilder;
 use App\Support\SpkChainStockChecker;
@@ -2259,6 +2260,8 @@ class ProductionController extends Controller
             'spkDiamondDocuments' => app(SpkDiamondDocumentService::class)
                 ->documentsForProduction($production),
             'mountedStonesDetail' => app(SpkMountedStonesDetail::class)
+                ->forProduction($production),
+            'barangJadiPluList' => app(SpkBarangJadiPluList::class)
                 ->forProduction($production),
         ]);
     }

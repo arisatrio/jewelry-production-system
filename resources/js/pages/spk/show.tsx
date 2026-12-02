@@ -21,6 +21,7 @@ import type {
     SpkComponentReceiptSummary,
     SpkDiamondSummary,
     SpkDiamondDocumentRow,
+    SpkBarangJadiPluList,
     SpkMountedStonesDetail,
     SpkStoneItem,
     SpkStoneReport,
@@ -58,6 +59,7 @@ type SpkShowProps = {
     spkDiamond: SpkDiamondSummary | null;
     spkDiamondDocuments: SpkDiamondDocumentRow[];
     mountedStonesDetail: SpkMountedStonesDetail;
+    barangJadiPluList: SpkBarangJadiPluList;
 };
 
 export default function SpkShow({
@@ -86,6 +88,7 @@ export default function SpkShow({
     spkDiamond,
     spkDiamondDocuments,
     mountedStonesDetail,
+    barangJadiPluList,
 }: SpkShowProps) {
     const productionProcesses = processes.filter(
         (process) =>
@@ -134,6 +137,7 @@ export default function SpkShow({
                     spkDiamond={spkDiamond}
                     spkDiamondDocuments={spkDiamondDocuments}
                     mountedStonesDetail={mountedStonesDetail}
+                    barangJadiPluList={barangJadiPluList}
                 >
                     {activeProcess ? (
                         <SpkProcessPanel process={activeProcess} />

@@ -275,6 +275,20 @@ export type SpkMountedStoneRow = {
     size: string;
 };
 
+export type SpkBarangJadiPluRow = {
+    plu: string;
+    productionSpkType: string | null;
+    isCurrentSpkPlu: boolean;
+    deliveryDate: string | null;
+    inventoryInputDate: string | null;
+};
+
+export type SpkBarangJadiPluList = {
+    spkNo: string;
+    inventoryAvailable: boolean;
+    rows: SpkBarangJadiPluRow[];
+};
+
 export type SpkMountedStonesDetail = {
     pasangBatu: {
         id: number;

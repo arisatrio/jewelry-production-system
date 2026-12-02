@@ -113,6 +113,7 @@ class FakturBarangJadiReceiptService
      *     untuk: string|null,
      *     workflowStatus: string,
      *     workflowStatusLabel: string,
+     *     receivedAt: string|null,
      * }>
      */
     public function latestFakturDetailsBySpkRowIds(array $rowIds): array
@@ -124,7 +125,7 @@ class FakturBarangJadiReceiptService
         /** @var array<int, true> $wanted */
         $wanted = array_fill_keys(array_map(intval(...), $rowIds), true);
         $details = [];
-        $columns = ['id', 'doc_no', 'tanggal', 'dari', 'untuk', 'spk_row_ids'];
+        $columns = ['id', 'doc_no', 'tanggal', 'dari', 'untuk', 'spk_row_ids', 'updated_at'];
 
         if (FakturBarangJadiWorkflowStatus::columnAvailable()) {
             $columns[] = 'workflow_status';
@@ -147,6 +148,13 @@ class FakturBarangJadiReceiptService
                         continue;
                     }
 
+                    $receivedAt = null;
+
+                    if ($workflow === FakturBarangJadiWorkflowStatus::RECEIVED) {
+                        $receivedAt = $receipt->updated_at?->format('d-M-Y')
+                            ?? $receipt->tanggal?->format('d-M-Y');
+                    }
+
                     $details[$rowId] = [
                         'receiptId' => (int) $receipt->id,
                         'docNo' => $receipt->doc_no,
@@ -155,6 +163,7 @@ class FakturBarangJadiReceiptService
                         'untuk' => $receipt->untuk,
                         'workflowStatus' => $workflow,
                         'workflowStatusLabel' => FakturBarangJadiWorkflowStatus::label($workflow),
+                        'receivedAt' => $receivedAt,
                     ];
                 }
             });

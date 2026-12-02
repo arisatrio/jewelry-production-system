@@ -41,6 +41,7 @@ import {
     SpkInformasiProduksiPanel,
 } from '@/components/spk/spk-informasi-produksi-panel';
 import { SpkBatuPanel } from '@/components/spk/spk-batu-panel';
+import { SpkBarangJadiPluPanel } from '@/components/spk/spk-barang-jadi-plu-panel';
 import { SpkMountedStonesPanel } from '@/components/spk/spk-mounted-stones-panel';
 import type { SpkApprovalFooterColumn } from '@/components/spk/spk-informasi-produksi-panel';
 import { SpkProcessPanel } from '@/components/spk/spk-process-panel';
@@ -63,6 +64,7 @@ import type {
     SpkComponentReceiptSummary,
     SpkDiamondSummary,
     SpkDiamondDocumentRow,
+    SpkBarangJadiPluList,
     SpkMountedStonesDetail,
     SpkStoneItem,
     SpkStoneReport,
@@ -123,6 +125,7 @@ type SpkDetailLayoutProps = {
     spkDiamond?: SpkDiamondSummary | null;
     spkDiamondDocuments?: SpkDiamondDocumentRow[];
     mountedStonesDetail?: SpkMountedStonesDetail;
+    barangJadiPluList: SpkBarangJadiPluList;
     children?: ReactNode;
 };
 
@@ -162,6 +165,7 @@ export function SpkDetailLayout({
         mounted: [],
         mountedTotals: { pcs: 0, carat: 0 },
     },
+    barangJadiPluList,
     children,
 }: SpkDetailLayoutProps) {
     const [mainSection, setMainSection] = useState<MainSectionTab>(() =>
@@ -192,11 +196,12 @@ export function SpkDetailLayout({
         { id: 'informasi-produksi', label: 'Detail Item' },
         { id: 'batu', label: 'Alokasi & SPK Batu' },
         { id: 'batu-terpasang', label: 'Batu terpasang' },
-        { id: 'proses-produksi', label: 'Proses Produksi' },
+        { id: 'proses-produksi', label: 'Proses produksi' },
         ...mainProcesses.map((process) => ({
             id: process.key,
             label: process.label,
         })),
+        { id: 'barang-jadi', label: 'PLU' },
         { id: 'laporan', label: 'Laporan' },
         { id: 'timeline', label: 'Timeline' },
     ];
@@ -205,6 +210,7 @@ export function SpkDetailLayout({
     const isInformasiProduksi = mainSection === 'informasi-produksi';
     const isBatuSection = mainSection === 'batu';
     const isBatuTerpasangSection = mainSection === 'batu-terpasang';
+    const isBarangJadiSection = mainSection === 'barang-jadi';
 
     const goTo = (url: string | null): void => {
         if (!url) {
@@ -603,10 +609,16 @@ export function SpkDetailLayout({
                         />
                     ) : null}
 
+                    {isBarangJadiSection ? (
+                        <SpkBarangJadiPluPanel
+                            barangJadiPluList={barangJadiPluList}
+                        />
+                    ) : null}
+
                     {mainSection === 'proses-produksi' ? (
                         <div
                             role="tabpanel"
-                            aria-label="Proses Produksi"
+                            aria-label="Proses produksi"
                             className="spkProcessSection"
                         >
                             <div
