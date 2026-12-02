@@ -77,6 +77,8 @@ test('spk barang jadi plu list merges inventory rows with same spk number', func
 
     if ($lookup->hasColumn('created_at')) {
         $insert['created_at'] = '2026-07-10 08:30:00';
+    } elseif ($lookup->hasColumn('created_date')) {
+        $insert['created_date'] = '2026-07-10 08:30:00';
     }
 
     $inventoryRowId = DB::connection('second')->table('inventory')->insertGetId($insert);
@@ -86,7 +88,7 @@ test('spk barang jadi plu list merges inventory rows with same spk number', func
 
         expect(collect($list['rows'])->pluck('plu'))->toContain($plu);
 
-        if ($lookup->hasColumn('created_at')) {
+        if ($lookup->hasColumn('created_at') || $lookup->hasColumn('created_date')) {
             $inventoryRow = collect($list['rows'])->firstWhere('plu', $plu);
 
             expect($inventoryRow['inventoryInputDate'] ?? null)->toBe('10-Jul-2026');

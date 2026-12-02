@@ -64,7 +64,7 @@ class SpkBarangJadiPluList
 
         foreach ($byPlu as $plu => $row) {
             $rows[] = [
-                'plu' => $plu,
+                'plu' => trim((string) $plu),
                 'productionRowId' => isset($row['productionRowId']) ? (int) $row['productionRowId'] : null,
                 'productionSpkType' => filled($row['productionSpkType'] ?? null)
                     ? trim((string) $row['productionSpkType'])
@@ -171,11 +171,11 @@ class SpkBarangJadiPluList
             return;
         }
 
-        if (! $this->pluSkuLookup->hasColumn('created_at')) {
+        $dateColumn = $this->resolveInventoryInputDateColumn();
+
+        if ($dateColumn === null) {
             return;
         }
-
-        $dateColumn = 'created_at';
 
         $plus = collect($rows)
             ->pluck('plu')
@@ -220,6 +220,19 @@ class SpkBarangJadiPluList
         }
 
         unset($row);
+    }
+
+    private function resolveInventoryInputDateColumn(): ?string
+    {
+        if ($this->pluSkuLookup->hasColumn('created_at')) {
+            return 'created_at';
+        }
+
+        if ($this->pluSkuLookup->hasColumn('created_date')) {
+            return 'created_date';
+        }
+
+        return null;
     }
 
     private function formatInventoryInputDate(mixed $value): ?string
