@@ -1,1 +1,0 @@
-import{Ia as e}from"./app-k3-T8bq2.js";var t=e(`ui5-title`,[`level`,`size`,`wrappingType`],[],[],[]);t.displayName=`Title`;export{t};
