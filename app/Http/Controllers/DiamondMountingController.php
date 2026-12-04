@@ -17,6 +17,7 @@ use App\Support\ProductionOrderTypeLabel;
 use App\Support\SpkApprovalRoles;
 use App\Support\SpkDiamondDocumentService;
 use App\Support\SpkDiamondPasangBatuImport;
+use App\Support\SpkDiamondPasangBatuRequestRepository;
 use App\Support\SpkItemImageUrl;
 use App\Support\SpkOrderReference;
 use App\Support\SpkQtyUnit;
@@ -30,6 +31,7 @@ use Illuminate\Support\Facades\Schema;
 use Inertia\Inertia;
 use Inertia\Response;
 use InvalidArgumentException;
+use Symfony\Component\HttpKernel\Exception\HttpException;
 
 class DiamondMountingController extends Controller
 {
@@ -176,7 +178,24 @@ class DiamondMountingController extends Controller
                 'canComplete' => SpkApprovalRoles::canEditDraft($request->user()),
                 'canDelete' => SpkApprovalRoles::canEditDraft($request->user()),
             ],
+            'spkDiamondRequestCount' => Inertia::defer(
+                fn (): int => app(SpkDiamondPasangBatuRequestRepository::class)->pendingCount(),
+            ),
         ]);
+    }
+
+    /**
+     * Daftar SPK Diamond yang belum/sudah dibuatkan Pasang Batu untuk modal di halaman index.
+     */
+    public function spkDiamondRequests(
+        Request $request,
+        SpkDiamondPasangBatuRequestRepository $requests,
+    ): JsonResponse {
+        return response()->json($requests->paginate(
+            $request->string('tab')->trim()->toString(),
+            $request->string('search')->trim()->toString(),
+            max(1, $request->integer('page', 1)),
+        ));
     }
 
     /**
@@ -270,8 +289,46 @@ class DiamondMountingController extends Controller
         return back();
     }
 
-    public function create(DiamondMountingStoneSynchronizer $stoneSynchronizer): Response
-    {
+    public function create(
+        Request $request,
+        DiamondMountingStoneSynchronizer $stoneSynchronizer,
+        SpkDiamondPasangBatuImport $spkDiamondImport,
+    ): Response {
+        $form = [
+            'processName' => 'Pasang Batu',
+            'sendCraftsmanDate' => now()->format('Y-m-d H:i'),
+            'receivedCraftsmanDate' => '',
+            'craftsmanId' => null,
+            'notes' => '',
+            'weightFrame' => '',
+            'weightDiamond' => '',
+            'weightFinishGoods' => '',
+            'settingStones' => [],
+            'returnStones' => [],
+            'diamonds' => [],
+            'mountedStones' => [],
+            'spk' => null,
+            'spkDiamond' => null,
+        ];
+
+        $spkDiamondId = $request->integer('spk_diamond_id');
+
+        if ($spkDiamondId > 0) {
+            $spkDiamond = SpkDiamond::query()
+                ->where('row_id', $spkDiamondId)
+                ->where('is_deleted', 0)
+                ->first();
+
+            if ($spkDiamond !== null) {
+                try {
+                    $imported = $spkDiamondImport->importFormPayload($spkDiamond);
+                    $form = $this->createFormFromSpkDiamondImport($imported, $form);
+                } catch (InvalidArgumentException|HttpException) {
+                    // Prefill optional — form tetap kosong jika impor gagal.
+                }
+            }
+        }
+
         return Inertia::render('pasang-batu/create', [
             'formDocumentNo' => (string) config('spk.pasang_batu_form_document_no'),
             'processOptions' => $this->processOptions(),
@@ -279,21 +336,7 @@ class DiamondMountingController extends Controller
             'stoneOptions' => $stoneSynchronizer->stoneOptions(),
             'shapeOptions' => $stoneSynchronizer->shapeOptions(),
             'diamondOptions' => $stoneSynchronizer->diamondOptions(),
-            'form' => [
-                'processName' => 'Pasang Batu',
-                'sendCraftsmanDate' => now()->format('Y-m-d H:i'),
-                'receivedCraftsmanDate' => '',
-                'craftsmanId' => null,
-                'notes' => '',
-                'weightFrame' => '',
-                'weightDiamond' => '',
-                'weightFinishGoods' => '',
-                'settingStones' => [],
-                'returnStones' => [],
-                'diamonds' => [],
-                'mountedStones' => [],
-                'spk' => null,
-            ],
+            'form' => $form,
         ]);
     }
 
@@ -1214,6 +1257,60 @@ class DiamondMountingController extends Controller
     private function actorName(Request $request): string
     {
         return $request->user()?->name ?? 'system';
+    }
+
+    /**
+     * @param  array{
+     *     spkDiamondId: int,
+     *     spkDiamondDocNo: string,
+     *     weightDiamond: string|null,
+     *     spk: array{
+     *         rowId: int,
+     *         spkNo: string|null,
+     *         lastWeight: string|null,
+     *         spkType: string|null,
+     *         orderTypeLabel: string|null,
+     *         skuCode: string|null,
+     *         typeCode: string|null,
+     *         productItemName: string|null,
+     *         itemDescription: string|null,
+     *         satuan: string
+     *     },
+     *     settingStones: list<array{stoneId: int, pcs: string, crt: string, notes: string}>,
+     *     diamonds: list<array{diamondId: int}>,
+     *     mountedStones: list<array{diamondCode: string, shapeId: int|null, pcs: string, crt: string, size: string}>
+     * }  $imported
+     * @param  array<string, mixed>  $defaults
+     * @return array<string, mixed>
+     */
+    private function createFormFromSpkDiamondImport(array $imported, array $defaults): array
+    {
+        $spk = $imported['spk'];
+
+        return [
+            ...$defaults,
+            'weightFrame' => $spk['lastWeight'] ?? '',
+            'weightDiamond' => $imported['weightDiamond'] ?? '',
+            'settingStones' => $imported['settingStones'],
+            'returnStones' => [],
+            'diamonds' => $imported['diamonds'],
+            'mountedStones' => $imported['mountedStones'],
+            'spk' => [
+                'spkId' => (int) $spk['rowId'],
+                'spkNo' => $spk['spkNo'],
+                'spkType' => $spk['spkType'],
+                'orderTypeLabel' => $spk['orderTypeLabel'],
+                'skuCode' => $spk['skuCode'],
+                'typeCode' => $spk['typeCode'],
+                'productItemName' => $spk['productItemName'],
+                'itemDescription' => $spk['itemDescription'],
+                'satuan' => $spk['satuan'],
+            ],
+            'spkDiamond' => [
+                'id' => (int) $imported['spkDiamondId'],
+                'docNo' => (string) $imported['spkDiamondDocNo'],
+            ],
+        ];
     }
 
     /**

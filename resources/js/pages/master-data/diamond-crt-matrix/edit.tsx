@@ -1,32 +1,23 @@
 import { Head, useForm } from '@inertiajs/react';
-import { useMemo, useRef, useState } from 'react';
+import { useRef } from 'react';
 import type { FormEvent } from 'react';
 import InputError from '@/components/input-error';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { update } from '@/routes/master-data/diamond-crt-matrix';
 
-type ShapeOption = {
-    id: number;
-    code: string | null;
-    name: string | null;
-};
-
 type MatrixRow = {
-    shapeId: number;
     crtMin: string;
     crtMax: string;
 };
 
 type DiamondCrtMatrixEditProps = {
-    shapes: ShapeOption[];
     rows: MatrixRow[];
     lastUpdate: { by: string | null; at: string } | null;
 };
 
 type MatrixFormRow = {
     uid: string;
-    shape_id: number;
     crt_min: string;
     crt_max: string;
 };
@@ -35,18 +26,7 @@ type MatrixFormData = {
     rows: MatrixFormRow[];
 };
 
-function shapeLabel(shape: ShapeOption | undefined, shapeId: number): string {
-    if (!shape) {
-        return `Shape #${shapeId}`;
-    }
-
-    const name = shape.name ?? `Shape #${shapeId}`;
-
-    return shape.code ? `${name} (${shape.code})` : name;
-}
-
 export default function DiamondCrtMatrixEdit({
-    shapes,
     rows,
     lastUpdate,
 }: DiamondCrtMatrixEditProps) {
@@ -60,22 +40,10 @@ export default function DiamondCrtMatrixEdit({
     const form = useForm<MatrixFormData>({
         rows: rows.map((row, index) => ({
             uid: `saved-${index}`,
-            shape_id: row.shapeId,
             crt_min: row.crtMin,
             crt_max: row.crtMax,
         })),
     });
-    const [shapeToAdd, setShapeToAdd] = useState('');
-
-    const shapesById = useMemo(
-        () => new Map(shapes.map((shape) => [shape.id, shape])),
-        [shapes],
-    );
-
-    const usedShapeIds = new Set(form.data.rows.map((row) => row.shape_id));
-    const availableShapes = shapes.filter(
-        (shape) => !usedShapeIds.has(shape.id),
-    );
 
     const updateRow = (
         index: number,
@@ -90,20 +58,11 @@ export default function DiamondCrtMatrixEdit({
         );
     };
 
-    const addRange = (shapeId: number): void => {
-        const lastIndex = form.data.rows.findLastIndex(
-            (row) => row.shape_id === shapeId,
-        );
-        const nextRows = [...form.data.rows];
-
-        nextRows.splice(lastIndex + 1, 0, {
-            uid: nextUid(),
-            shape_id: shapeId,
-            crt_min: '',
-            crt_max: '',
-        });
-
-        form.setData('rows', nextRows);
+    const addRange = (): void => {
+        form.setData('rows', [
+            ...form.data.rows,
+            { uid: nextUid(), crt_min: '', crt_max: '' },
+        ]);
     };
 
     const removeRange = (index: number): void => {
@@ -111,33 +70,6 @@ export default function DiamondCrtMatrixEdit({
             'rows',
             form.data.rows.filter((_, rowIndex) => rowIndex !== index),
         );
-    };
-
-    const removeShape = (shapeId: number): void => {
-        const label = shapeLabel(shapesById.get(shapeId), shapeId);
-
-        if (!window.confirm(`Hapus semua range CRT untuk shape ${label}?`)) {
-            return;
-        }
-
-        form.setData(
-            'rows',
-            form.data.rows.filter((row) => row.shape_id !== shapeId),
-        );
-    };
-
-    const addShape = (): void => {
-        const shapeId = Number.parseInt(shapeToAdd, 10);
-
-        if (!Number.isFinite(shapeId)) {
-            return;
-        }
-
-        form.setData('rows', [
-            ...form.data.rows,
-            { uid: nextUid(), shape_id: shapeId, crt_min: '', crt_max: '' },
-        ]);
-        setShapeToAdd('');
     };
 
     const handleSubmit = (event: FormEvent<HTMLFormElement>): void => {
@@ -148,15 +80,6 @@ export default function DiamondCrtMatrixEdit({
         });
     };
 
-    const rowCountByShape = new Map<number, number>();
-    const rangeNumbers = form.data.rows.map((row) => {
-        const rangeNumber = (rowCountByShape.get(row.shape_id) ?? 0) + 1;
-        rowCountByShape.set(row.shape_id, rangeNumber);
-
-        return rangeNumber;
-    });
-    const shapeCount = usedShapeIds.size;
-
     return (
         <>
             <Head title="Matrix CRT Dossier" />
@@ -165,8 +88,8 @@ export default function DiamondCrtMatrixEdit({
                     <div>
                         <h1 className="masterDataTitle">Matrix CRT Dossier</h1>
                         <p className="masterDataSubtitle">
-                            Atur range CRT (min–max) batu dossier untuk setiap
-                            shape.
+                            Atur range CRT (min–max) batu dossier. Range yang
+                            sama berlaku untuk semua shape diamond.
                             {lastUpdate
                                 ? ` Terakhir diubah ${lastUpdate.at}${lastUpdate.by ? ` · ${lastUpdate.by}` : ''}.`
                                 : ''}
@@ -179,39 +102,17 @@ export default function DiamondCrtMatrixEdit({
                         <div className="spkTableToolbar">
                             <div className="spkTableToolbarLeft">
                                 <span className="masterDataSubtitle">
-                                    <strong>{shapeCount}</strong> shape ·{' '}
                                     <strong>{form.data.rows.length}</strong>{' '}
-                                    range
+                                    range CRT
                                 </span>
                             </div>
                             <div className="spkTableToolbarRight">
-                                <select
-                                    className="masterDataSelect"
-                                    value={shapeToAdd}
-                                    onChange={(event) =>
-                                        setShapeToAdd(event.target.value)
-                                    }
-                                    aria-label="Pilih shape yang akan ditambahkan"
-                                    disabled={availableShapes.length === 0}
-                                >
-                                    <option value="">
-                                        {availableShapes.length === 0
-                                            ? 'Semua shape sudah ada'
-                                            : 'Pilih shape…'}
-                                    </option>
-                                    {availableShapes.map((shape) => (
-                                        <option key={shape.id} value={shape.id}>
-                                            {shapeLabel(shape, shape.id)}
-                                        </option>
-                                    ))}
-                                </select>
                                 <Button
                                     type="button"
                                     variant="outline"
-                                    disabled={shapeToAdd === ''}
-                                    onClick={addShape}
+                                    onClick={addRange}
                                 >
-                                    Tambah Shape
+                                    Tambah range
                                 </Button>
                                 <Button
                                     type="button"
@@ -241,7 +142,6 @@ export default function DiamondCrtMatrixEdit({
                             <table className="spkTable masterDataTable">
                                 <thead>
                                     <tr>
-                                        <th>Shape</th>
                                         <th>No</th>
                                         <th>CRT Min</th>
                                         <th>CRT Max</th>
@@ -253,26 +153,13 @@ export default function DiamondCrtMatrixEdit({
                                 <tbody>
                                     {form.data.rows.length === 0 ? (
                                         <tr>
-                                            <td colSpan={5}>
+                                            <td colSpan={4}>
                                                 Belum ada range CRT. Tambahkan
-                                                shape terlebih dahulu.
+                                                range terlebih dahulu.
                                             </td>
                                         </tr>
                                     ) : (
                                         form.data.rows.map((row, index) => {
-                                            const isFirstOfShape =
-                                                form.data.rows[index - 1]
-                                                    ?.shape_id !== row.shape_id;
-                                            const shapeRowCount =
-                                                rowCountByShape.get(
-                                                    row.shape_id,
-                                                ) ?? 1;
-                                            const rangeNumber =
-                                                rangeNumbers[index];
-                                            const label = shapeLabel(
-                                                shapesById.get(row.shape_id),
-                                                row.shape_id,
-                                            );
                                             const minError =
                                                 form.errors[
                                                     `rows.${index}.crt_min`
@@ -281,54 +168,10 @@ export default function DiamondCrtMatrixEdit({
                                                 form.errors[
                                                     `rows.${index}.crt_max`
                                                 ];
-                                            const shapeError =
-                                                form.errors[
-                                                    `rows.${index}.shape_id`
-                                                ];
 
                                             return (
                                                 <tr key={row.uid}>
-                                                    {isFirstOfShape ? (
-                                                        <td
-                                                            rowSpan={
-                                                                shapeRowCount
-                                                            }
-                                                        >
-                                                            <strong>
-                                                                {label}
-                                                            </strong>
-                                                            <InputError
-                                                                message={
-                                                                    shapeError
-                                                                }
-                                                            />
-                                                            <div className="masterDataActions">
-                                                                <button
-                                                                    type="button"
-                                                                    className="masterDataLinkBtn"
-                                                                    onClick={() =>
-                                                                        addRange(
-                                                                            row.shape_id,
-                                                                        )
-                                                                    }
-                                                                >
-                                                                    Tambah range
-                                                                </button>
-                                                                <button
-                                                                    type="button"
-                                                                    className="masterDataDangerBtn"
-                                                                    onClick={() =>
-                                                                        removeShape(
-                                                                            row.shape_id,
-                                                                        )
-                                                                    }
-                                                                >
-                                                                    Hapus shape
-                                                                </button>
-                                                            </div>
-                                                        </td>
-                                                    ) : null}
-                                                    <td>{rangeNumber}</td>
+                                                    <td>{index + 1}</td>
                                                     <td>
                                                         <Input
                                                             type="number"
@@ -345,7 +188,7 @@ export default function DiamondCrtMatrixEdit({
                                                                         .value,
                                                                 )
                                                             }
-                                                            aria-label={`CRT min ${label} range ${rangeNumber}`}
+                                                            aria-label={`CRT min range ${index + 1}`}
                                                         />
                                                         <InputError
                                                             message={minError}
@@ -367,7 +210,7 @@ export default function DiamondCrtMatrixEdit({
                                                                         .value,
                                                                 )
                                                             }
-                                                            aria-label={`CRT max ${label} range ${rangeNumber}`}
+                                                            aria-label={`CRT max range ${index + 1}`}
                                                         />
                                                         <InputError
                                                             message={maxError}

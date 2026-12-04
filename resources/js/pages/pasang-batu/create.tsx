@@ -52,7 +52,21 @@ type PasangBatuCreateProps = {
             crt: string;
             size: string;
         }>;
-        spkDiamond?: null;
+        spk?: {
+            spkId: number;
+            spkNo: string | null;
+            spkType: string | null;
+            orderTypeLabel: string | null;
+            skuCode: string | null;
+            typeCode: string | null;
+            productItemName: string | null;
+            itemDescription: string | null;
+            satuan: string;
+        } | null;
+        spkDiamond?: {
+            id: number;
+            docNo: string;
+        } | null;
     };
 };
 
@@ -100,9 +114,27 @@ export default function PasangBatuCreate({
                     weight_frame: form.weightFrame ?? '',
                     weight_diamond: form.weightDiamond ?? '',
                     weight_finish_goods: form.weightFinishGoods ?? '',
-                    spk_diamond_id: '',
-                    spk_diamond_doc_no: '',
-                    spk: emptyPasangBatuSpk(),
+                    spk_diamond_id:
+                        form.spkDiamond !== null &&
+                        form.spkDiamond !== undefined
+                            ? String(form.spkDiamond.id)
+                            : '',
+                    spk_diamond_doc_no: form.spkDiamond?.docNo ?? '',
+                    spk: form.spk
+                        ? {
+                              spk_id: String(form.spk.spkId),
+                              spk_no: form.spk.spkNo ?? '',
+                              spk_type: form.spk.spkType ?? '',
+                              order_type_label: form.spk.orderTypeLabel ?? '',
+                              type_code: form.spk.typeCode ?? '',
+                              product_item_name:
+                                  form.spk.productItemName ?? '',
+                              sku_code: form.spk.skuCode ?? '',
+                              item_description:
+                                  form.spk.itemDescription ?? '',
+                              satuan: form.spk.satuan ?? '',
+                          }
+                        : emptyPasangBatuSpk(),
                     setting_stones: (form.settingStones ?? []).map(
                         (line, index) => ({
                             key: lineKey('setting', index),

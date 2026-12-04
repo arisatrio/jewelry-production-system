@@ -442,6 +442,11 @@ class SpkDiamondPasangBatuImport
         ];
     }
 
+    public function applyEligibleForPasangBatuListing(Builder $query, ?int $allowLinkedId): void
+    {
+        $this->applyEligibleForPasangBatuScope($query, $allowLinkedId);
+    }
+
     private function applyEligibleForPasangBatuScope(Builder $query, ?int $allowLinkedId): void
     {
         if (SpkDiamondStatus::columnAvailable()) {

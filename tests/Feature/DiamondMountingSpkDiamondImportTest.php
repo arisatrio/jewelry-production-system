@@ -12,6 +12,46 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 
+test('pasang batu lists spk diamond requests for permintaan modal', function () {
+    if (! Schema::connection('third')->hasTable('spk_diamond')) {
+        $this->markTestSkipped('Table spk_diamond is not available.');
+    }
+
+    DB::connection('third')->beginTransaction();
+
+    $production = Production::factory()->create([
+        'is_deleted' => 0,
+    ]);
+
+    $spkDiamond = SpkDiamond::query()->create([
+        'doc_no' => 'MKDM/REQ/'.Str::upper(Str::random(4)),
+        'tanggal' => '2026-11-05',
+        'spk_row_id' => $production->row_id,
+        'spk_no' => $production->spk_no,
+        'jumlah_baris' => 0,
+        'status' => SpkDiamondStatus::RECEIVED_BY_WORKSHOP,
+        'diamondmounting_id' => null,
+        'items' => [],
+        'is_deleted' => 0,
+        'created_date' => now(),
+        'created_by' => 'test',
+    ]);
+
+    $user = User::factory()->create();
+
+    $this->actingAs($user)
+        ->getJson(route('pasang-batu.spk-diamond-requests', [
+            'search' => $spkDiamond->doc_no,
+        ]))
+        ->assertOk()
+        ->assertJsonPath('meta.tabCounts.pending', fn (int $count): bool => $count >= 1)
+        ->assertJsonPath('data.0.rowId', (int) $spkDiamond->row_id)
+        ->assertJsonPath('data.0.docNo', $spkDiamond->doc_no);
+
+    DB::connection('third')->rollBack();
+    $user->delete();
+});
+
 test('pasang batu can search and import eligible spk diamond payload', function () {
     if (! Schema::connection('third')->hasTable('spk_diamond')) {
         $this->markTestSkipped('Table spk_diamond is not available.');

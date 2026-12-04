@@ -16,23 +16,22 @@ class DiamondCrtMatrixController extends Controller
     ) {}
 
     /**
-     * Halaman pengaturan matrix range CRT batu dossier per shape.
+     * Halaman pengaturan range CRT batu dossier (berlaku untuk semua shape).
      */
     public function edit(): Response
     {
         return Inertia::render('master-data/diamond-crt-matrix/edit', [
-            'shapes' => $this->matrixSettings->shapeOptions(),
             'rows' => $this->matrixSettings->rows(),
             'lastUpdate' => $this->matrixSettings->lastUpdate(),
         ]);
     }
 
     /**
-     * Simpan seluruh matrix range CRT.
+     * Simpan range CRT dan terapkan ke semua shape diamond.
      */
     public function update(UpdateDiamondCrtMatrixRequest $request): RedirectResponse
     {
-        /** @var list<array{shape_id: int|string, crt_min: float|string, crt_max: float|string}> $rows */
+        /** @var list<array{crt_min: float|string, crt_max: float|string}> $rows */
         $rows = $request->validated('rows');
 
         $this->matrixSettings->sync($rows, $this->actorName($request));

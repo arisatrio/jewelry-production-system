@@ -415,6 +415,8 @@ Route::middleware(['auth'])->group(function () {
         ->whereNumber('polesRangka')
         ->name('poles-rangka.show');
 
+    Route::get('pasang-batu/spk-diamond-requests', [DiamondMountingController::class, 'spkDiamondRequests'])
+        ->name('pasang-batu.spk-diamond-requests');
     Route::get('pasang-batu/select/spks', [DiamondMountingController::class, 'searchSpks'])
         ->name('pasang-batu.select.spks');
     Route::get('pasang-batu/select/spk-diamonds', [DiamondMountingController::class, 'searchSpkDiamonds'])

@@ -6,9 +6,11 @@ import listIcon from '@ui5/webcomponents-icons/dist/list.js';
 import printIcon from '@ui5/webcomponents-icons/dist/print.js';
 import searchIcon from '@ui5/webcomponents-icons/dist/search.js';
 import sortIcon from '@ui5/webcomponents-icons/dist/sort.js';
+import documentTextIcon from '@ui5/webcomponents-icons/dist/document-text.js';
 import { Button } from '@ui5/webcomponents-react/Button';
 import { Icon } from '@ui5/webcomponents-react/Icon';
 import { useEffect, useMemo, useState } from 'react';
+import { PasangBatuSpkDiamondRequestDialog } from '@/components/pasang-batu/pasang-batu-spk-diamond-request-dialog';
 import type { ReactNode } from 'react';
 import {
     ActiveFilterSummary,
@@ -113,6 +115,7 @@ type PasangBatuIndexProps = {
         canComplete: boolean;
         canDelete: boolean;
     };
+    spkDiamondRequestCount?: number;
 };
 
 function buildFilterDraft(filters: PasangBatuIndexProps['filters']) {
@@ -322,9 +325,16 @@ export default function PasangBatuIndex({
     defaultFilters,
     filterOptions,
     bulkActions,
+    spkDiamondRequestCount,
 }: PasangBatuIndexProps) {
     const [searchQuery, setSearchQuery] = useState(filters.search);
     const [bulkSubmitting, setBulkSubmitting] = useState(false);
+    const [spkDiamondRequestDialogOpen, setSpkDiamondRequestDialogOpen] =
+        useState(false);
+    const spkDiamondRequestCountLabel =
+        typeof spkDiamondRequestCount === 'number'
+            ? spkDiamondRequestCount.toLocaleString('id-ID')
+            : '';
 
     useEffect(() => {
         setSearchQuery(filters.search);
@@ -1195,6 +1205,35 @@ export default function PasangBatuIndex({
                         </div>
                     </div>
 
+                    <div className="spkStoreStockRequestBar">
+                        <Button
+                            className="spkStoreStockRequestBtn"
+                            design="Default"
+                            icon={documentTextIcon}
+                            accessibleName={
+                                typeof spkDiamondRequestCount === 'number' &&
+                                spkDiamondRequestCount > 0
+                                    ? `Permintaan Pasang Batu: ${spkDiamondRequestCountLabel} SPK Diamond belum dibuat Pasang Batu`
+                                    : 'Permintaan Pasang Batu'
+                            }
+                            tooltip="SPK Diamond yang belum dibuat dokumen Pasang Batu"
+                            onClick={() =>
+                                setSpkDiamondRequestDialogOpen(true)
+                            }
+                        >
+                            Permintaan Pasang Batu
+                            {typeof spkDiamondRequestCount === 'number' &&
+                            spkDiamondRequestCount > 0 ? (
+                                <span
+                                    className="spkStoreStockRequestCount"
+                                    aria-hidden="true"
+                                >
+                                    {spkDiamondRequestCountLabel}
+                                </span>
+                            ) : null}
+                        </Button>
+                    </div>
+
                     <ActiveFilterSummary
                         filters={[
                             filters.search !== '' && {
@@ -1643,6 +1682,10 @@ export default function PasangBatuIndex({
                     </div>
                 </div>
             </div>
+            <PasangBatuSpkDiamondRequestDialog
+                open={spkDiamondRequestDialogOpen}
+                onOpenChange={setSpkDiamondRequestDialogOpen}
+            />
         </>
     );
 }
