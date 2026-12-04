@@ -1,0 +1,1 @@
+import{Ra as e}from"./app-xoX0KKFo.js";import"./Text-CAaLQ3R-.js";var t=e(`ui5-text`,[`emptyIndicatorMode`,`maxLines`],[],[],[]);t.displayName=`Text`;export{t};
