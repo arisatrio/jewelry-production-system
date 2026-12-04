@@ -3,12 +3,14 @@
 namespace App\Support;
 
 use App\Models\DiamondCrtMatrix;
-use App\Models\MsShape;
-use Database\Seeders\DiamondCrtMatrixSeeder;
 use Illuminate\Support\Facades\DB;
 
 class DiamondCrtMatrixSettings
 {
+    public function __construct(
+        private readonly DiamondCrtMatrixCatalog $catalog,
+    ) {}
+
     /**
      * Range CRT dossier (sama untuk semua shape).
      *
@@ -16,17 +18,7 @@ class DiamondCrtMatrixSettings
      */
     public function rows(): array
     {
-        $referenceShapeId = $this->referenceShapeId();
-
-        if ($referenceShapeId === null) {
-            return [];
-        }
-
-        return array_values(DiamondCrtMatrix::query()
-            ->where('shape_id', $referenceShapeId)
-            ->orderBy('sort_order')
-            ->orderBy('id')
-            ->get()
+        return array_values($this->catalog->canonicalRanges()
             ->map(fn (DiamondCrtMatrix $range): array => [
                 'crtMin' => $range->crt_min,
                 'crtMax' => $range->crt_max,
@@ -58,7 +50,7 @@ class DiamondCrtMatrixSettings
      */
     public function sync(array $rows, string $actor): void
     {
-        $shapeIds = $this->shapeIdsForMatrix();
+        $shapeIds = $this->catalog->shapeIdsForMatrix();
         $now = now();
         $sortOrder = 0;
         $records = [];
@@ -84,45 +76,5 @@ class DiamondCrtMatrixSettings
                 DiamondCrtMatrix::query()->insert($chunk);
             }
         });
-    }
-
-    /**
-     * @return list<int>
-     */
-    private function shapeIdsForMatrix(): array
-    {
-        $shapesByCode = MsShape::query()
-            ->notDeleted()
-            ->whereIn('code', DiamondCrtMatrixSeeder::SHAPE_CODES)
-            ->get(['row_id', 'code'])
-            ->keyBy('code');
-
-        $ordered = [];
-
-        foreach (DiamondCrtMatrixSeeder::SHAPE_CODES as $code) {
-            $shape = $shapesByCode->get($code);
-
-            if ($shape !== null) {
-                $ordered[] = (int) $shape->row_id;
-            }
-        }
-
-        return $ordered;
-    }
-
-    private function referenceShapeId(): ?int
-    {
-        foreach (DiamondCrtMatrixSeeder::SHAPE_CODES as $code) {
-            $shapeId = MsShape::query()
-                ->notDeleted()
-                ->where('code', $code)
-                ->value('row_id');
-
-            if ($shapeId !== null) {
-                return (int) $shapeId;
-            }
-        }
-
-        return null;
     }
 }

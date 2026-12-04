@@ -3,9 +3,8 @@
 namespace Database\Seeders;
 
 use App\Models\DiamondCrtMatrix;
-use App\Models\MsShape;
+use App\Support\DiamondCrtMatrixCatalog;
 use Illuminate\Database\Seeder;
-use RuntimeException;
 
 class DiamondCrtMatrixSeeder extends Seeder
 {
@@ -51,25 +50,16 @@ class DiamondCrtMatrixSeeder extends Seeder
      */
     public function run(): void
     {
-        $shapeIdsByCode = MsShape::query()
-            ->notDeleted()
-            ->whereIn('code', self::SHAPE_CODES)
-            ->pluck('row_id', 'code');
-
-        $missingCodes = array_diff(self::SHAPE_CODES, $shapeIdsByCode->keys()->all());
-
-        if ($missingCodes !== []) {
-            throw new RuntimeException('Shape tidak ditemukan di msshape: '.implode(', ', $missingCodes));
-        }
+        $shapeIds = app(DiamondCrtMatrixCatalog::class)->shapeIdsForMatrix();
 
         $now = now();
         $rows = [];
         $sortOrder = 0;
 
-        foreach (self::SHAPE_CODES as $shapeCode) {
+        foreach ($shapeIds as $shapeId) {
             foreach (self::CRT_RANGES as [$crtMin, $crtMax]) {
                 $rows[] = [
-                    'shape_id' => (int) $shapeIdsByCode[$shapeCode],
+                    'shape_id' => $shapeId,
                     'crt_min' => $crtMin,
                     'crt_max' => $crtMax,
                     'sort_order' => ++$sortOrder,

@@ -1,7 +1,7 @@
 <?php
 
 use App\Models\DiamondCrtMatrix;
-use App\Models\MsShape;
+use App\Support\DiamondCrtMatrixCatalog;
 use Database\Seeders\DiamondCrtMatrixSeeder;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
@@ -26,10 +26,7 @@ afterEach(function () {
 
 function crtMatrixShapeCount(): int
 {
-    return (int) MsShape::query()
-        ->notDeleted()
-        ->whereIn('code', DiamondCrtMatrixSeeder::SHAPE_CODES)
-        ->count();
+    return count(app(DiamondCrtMatrixCatalog::class)->shapeIdsForMatrix());
 }
 
 test('matrix crt dossier edit page lists unique crt ranges', function () {

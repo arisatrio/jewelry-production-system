@@ -93,6 +93,36 @@ test('stone with carat per pcs at least 0.18 uses dossier stock within the matri
         ->and($results[2]['availablePcs'])->toBe($baseline + 2);
 });
 
+test('dossier match falls back to canonical matrix ranges when shape has no matrix rows', function () {
+    $extraShape = MsShape::query()
+        ->notDeleted()
+        ->whereNotIn('code', DiamondCrtMatrixSeeder::SHAPE_CODES)
+        ->first();
+
+    if ($extraShape === null) {
+        test()->markTestSkipped('No shape outside the default CRT matrix seed list.');
+    }
+
+    $shapeId = (int) $extraShape->row_id;
+
+    DiamondCrtMatrix::query()->where('shape_id', $shapeId)->delete();
+
+    createAvailableDossierDiamond($shapeId, '0.710');
+    createAvailableDossierDiamond($shapeId, '0.720');
+
+    $result = app(SpkStoneStockChecker::class)->matchingStones(
+        stockTestStone(1, $shapeId, 1, '0.700'),
+    );
+
+    $dossierRows = $result['dossier']['rows'] ?? [];
+
+    expect($dossierRows)->not->toBeEmpty()
+        ->and(collect($dossierRows)->contains(
+            fn (array $row): bool => ($row['matchesSpkRequirement'] ?? false) === true,
+        ))->toBeTrue()
+        ->and($result['dossier']['stock']['note'] ?? null)->toContain('range 0.700');
+});
+
 test('dossier stock only counts diamonds with the same shape', function () {
     $checker = app(SpkStoneStockChecker::class);
     $heartShapeId = stockTestShapeId('HS');
