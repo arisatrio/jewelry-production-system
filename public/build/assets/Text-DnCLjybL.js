@@ -1,1 +1,0 @@
-import{Ra as e}from"./app-BOmaz5R6.js";import"./Text-DEFym-U7.js";var t=e(`ui5-text`,[`emptyIndicatorMode`,`maxLines`],[],[],[]);t.displayName=`Text`;export{t};

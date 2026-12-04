@@ -1,1 +1,0 @@
-import{Ra as e}from"./app-BOmaz5R6.js";var t=e(`ui5-label`,[`for`,`wrappingType`],[`required`,`showColon`],[],[]);t.displayName=`Label`;export{t};
