@@ -9,8 +9,10 @@ use Illuminate\Database\Eloquent\Collection as EloquentCollection;
 
 class DiamondCrtMatrixCatalog
 {
+    private const TOLERANCE = 0.0005;
+
     /**
-     * Semua shape aktif yang menerima range CRT dossier (urutan seeder, lalu nama).
+     * Semua shape aktif (untuk menyalin range ke laporan stok per bentuk).
      *
      * @return list<int>
      */
@@ -43,54 +45,66 @@ class DiamondCrtMatrixCatalog
         return array_values(array_merge($ordered, $remaining));
     }
 
-    public function referenceShapeId(): ?int
+    /**
+     * Daftar range CRT dossier (unik, tidak tergantung shape).
+     *
+     * @return EloquentCollection<int, DiamondCrtMatrix>
+     */
+    public function crtRanges(): EloquentCollection
     {
-        foreach (DiamondCrtMatrixSeeder::SHAPE_CODES as $code) {
-            $shapeId = MsShape::query()
-                ->notDeleted()
-                ->where('code', $code)
-                ->value('row_id');
+        /** @var array<string, true> $seen */
+        $seen = [];
+        $ranges = new EloquentCollection;
 
-            if ($shapeId !== null) {
-                return (int) $shapeId;
+        foreach (DiamondCrtMatrix::query()->orderBy('sort_order')->orderBy('id')->get() as $row) {
+            $key = (string) $row->crt_min.'|'.(string) $row->crt_max;
+
+            if (isset($seen[$key])) {
+                continue;
             }
+
+            $seen[$key] = true;
+            $ranges->push($row);
         }
 
-        return MsShape::query()
-            ->notDeleted()
-            ->orderBy('name')
-            ->value('row_id');
+        if ($ranges->isNotEmpty()) {
+            return $ranges;
+        }
+
+        foreach (DiamondCrtMatrixSeeder::CRT_RANGES as [$crtMin, $crtMax]) {
+            $ranges->push(new DiamondCrtMatrix([
+                'crt_min' => $crtMin,
+                'crt_max' => $crtMax,
+            ]));
+        }
+
+        return $ranges;
     }
 
     /**
-     * Range CRT referensi (sama untuk semua shape).
+     * @deprecated Use crtRanges()
      *
      * @return EloquentCollection<int, DiamondCrtMatrix>
      */
     public function canonicalRanges(): EloquentCollection
     {
-        $referenceShapeId = $this->referenceShapeId();
-
-        if ($referenceShapeId === null) {
-            return new EloquentCollection;
-        }
-
-        return DiamondCrtMatrix::query()
-            ->where('shape_id', $referenceShapeId)
-            ->orderBy('sort_order')
-            ->orderBy('id')
-            ->get();
+        return $this->crtRanges();
     }
 
-    /**
-     * @return EloquentCollection<int, DiamondCrtMatrix>
-     */
-    public function rangesForShape(int $shapeId, ?EloquentCollection $shapeRanges = null): EloquentCollection
+    public function matchingRange(float $caratPerPcs): ?DiamondCrtMatrix
     {
-        if ($shapeRanges !== null && $shapeRanges->isNotEmpty()) {
-            return $shapeRanges;
+        foreach ($this->crtRanges() as $range) {
+            if ($this->caratWithinRange($caratPerPcs, (string) $range->crt_min, (string) $range->crt_max)) {
+                return $range;
+            }
         }
 
-        return $this->canonicalRanges();
+        return null;
+    }
+
+    private function caratWithinRange(float $carat, string $crtMin, string $crtMax): bool
+    {
+        return $carat >= (float) $crtMin - self::TOLERANCE
+            && $carat <= (float) $crtMax + self::TOLERANCE;
     }
 }

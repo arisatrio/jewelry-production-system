@@ -18,7 +18,7 @@ class DiamondCrtMatrixSettings
      */
     public function rows(): array
     {
-        return array_values($this->catalog->canonicalRanges()
+        return array_values($this->catalog->crtRanges()
             ->map(fn (DiamondCrtMatrix $range): array => [
                 'crtMin' => $range->crt_min,
                 'crtMax' => $range->crt_max,

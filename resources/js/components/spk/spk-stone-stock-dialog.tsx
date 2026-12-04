@@ -751,10 +751,23 @@ export function SpkStoneStockDialog({
     >(null);
     const [revokingAll, setRevokingAll] = useState(false);
 
-    const stock = payload?.stock ?? stone?.stock ?? null;
     const legacyRows = payload?.rows ?? [];
     const dossierSection = payload?.dossier ?? null;
     const microSection = payload?.micro ?? null;
+    const stockFromPayload = payload?.stock ?? null;
+    const stock =
+        stockFromPayload ??
+        (loading || failed ? stone?.stock ?? null : null) ??
+        stone?.stock ??
+        null;
+    const emptyStateNote =
+        dossierSection?.stock?.note ??
+        microSection?.stock?.note ??
+        stockFromPayload?.note ??
+        (payload === null && !loading && !failed
+            ? stone?.stock?.note
+            : null) ??
+        stock?.note;
     const dossierRows =
         dossierSection?.rows ??
         (stock?.source === 'dossier'
@@ -980,7 +993,7 @@ export function SpkStoneStockDialog({
                     </p>
                 ) : !hasStockTables && allocations.length === 0 ? (
                     <p className="spkAlertModalEmpty">
-                        {stock?.note ??
+                        {emptyStateNote ??
                             'Tidak ada stok batu yang cocok untuk baris ini.'}
                     </p>
                 ) : (

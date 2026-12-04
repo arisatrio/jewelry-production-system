@@ -87,10 +87,27 @@ test('stone with carat per pcs at least 0.18 uses dossier stock within the matri
         'source' => SpkStoneStockChecker::SOURCE_DOSSIER,
         'status' => SpkStoneStockChecker::STATUS_AVAILABLE,
         'availablePcs' => $baseline + 2,
-        'note' => MsShape::query()->find($shapeId)?->name.', range 0.400 – 0.490 ct',
+        'note' => 'Range CRT 0.400 – 0.490 ct',
     ])
         ->and($results[2]['status'])->toBe(SpkStoneStockChecker::STATUS_AVAILABLE)
         ->and($results[2]['availablePcs'])->toBe($baseline + 2);
+});
+
+test('emerald criscut spk stone loads dossier stock in matching stones', function () {
+    $shapeId = stockTestShapeId('EMC');
+
+    if ($shapeId <= 0) {
+        test()->markTestSkipped('EMC shape is not available.');
+    }
+
+    createAvailableDossierDiamond($shapeId, '0.710');
+
+    $result = app(SpkStoneStockChecker::class)->matchingStones(
+        stockTestStone(18853, $shapeId, 1, '0.700', '6.21 x 4.13'),
+    );
+
+    expect(count($result['dossier']['rows'] ?? []))->toBeGreaterThan(0)
+        ->and($result['dossier']['stock']['note'] ?? '')->toContain('0.700');
 });
 
 test('dossier match falls back to canonical matrix ranges when shape has no matrix rows', function () {
@@ -120,7 +137,7 @@ test('dossier match falls back to canonical matrix ranges when shape has no matr
         ->and(collect($dossierRows)->contains(
             fn (array $row): bool => ($row['matchesSpkRequirement'] ?? false) === true,
         ))->toBeTrue()
-        ->and($result['dossier']['stock']['note'] ?? null)->toContain('range 0.700');
+        ->and($result['dossier']['stock']['note'] ?? null)->toContain('0.700');
 });
 
 test('dossier stock only counts diamonds with the same shape', function () {
@@ -144,7 +161,7 @@ test('dossier stock only counts diamonds with the same shape', function () {
 test('dossier stone outside the matrix is unavailable', function () {
     $shapeId = stockTestShapeId('R');
 
-    DiamondCrtMatrix::query()->where('shape_id', $shapeId)->delete();
+    DiamondCrtMatrix::query()->delete();
     DiamondCrtMatrix::query()->create([
         'shape_id' => $shapeId,
         'crt_min' => '0.400',
@@ -161,7 +178,7 @@ test('dossier stone outside the matrix is unavailable', function () {
         'source' => SpkStoneStockChecker::SOURCE_DOSSIER,
         'status' => SpkStoneStockChecker::STATUS_UNAVAILABLE,
         'availablePcs' => 0,
-        'note' => 'Bentuk dan CRT ini tidak ada di Matrix CRT Dossier.',
+        'note' => 'CRT ini tidak ada di Matrix CRT Dossier.',
     ]);
 });
 

@@ -52,7 +52,7 @@ class SpkStoneStockChecker
     /**
      * Status stok per batu SPK, dikunci dengan line_id.
      *
-     * Carat per butir >= 0.18 dicari di batu dossier (range dari Matrix CRT Dossier),
+     * Carat per butir >= 0.18 dicari di batu dossier (range CRT dari Matrix CRT Dossier),
      * di bawahnya dicari di batu mikro berdasarkan bentuk dan ukuran.
      *
      * @param  Collection<int, SpkStone>  $stones
@@ -82,11 +82,7 @@ class SpkStoneStockChecker
             $remainingPcs = max(0, $requiredPcs - $allocationService->allocatedPcs($stone));
 
             $dossierMatch = $caratPerPcs >= self::DOSSIER_MIN_CARAT_PER_PCS
-                ? $this->resolveDossierMatch(
-                    $stone,
-                    $caratPerPcs,
-                    $this->matrixRangesForShape($context, $shapeId),
-                )
+                ? $this->resolveDossierMatch($stone, $caratPerPcs)
                 : null;
             $microMatch = $this->resolveMicroMatch(
                 $stone,
@@ -221,7 +217,6 @@ class SpkStoneStockChecker
 
     /**
      * @param  array{
-     *     matrixByShape: array<int|string, EloquentCollection<int, DiamondCrtMatrix>>,
      *     microStonesByShape: array<int|string, EloquentCollection<int, MsStone>>,
      *     activePeriod: array{id: int, label: string}|null
      * }  $context
@@ -239,11 +234,7 @@ class SpkStoneStockChecker
             return null;
         }
 
-        $match = $this->resolveDossierMatch(
-            $stone,
-            $caratPerPcs,
-            $this->matrixRangesForShape($context, $shapeId),
-        );
+        $match = $this->resolveDossierMatch($stone, $caratPerPcs);
 
         if ($match['dossierRange'] === null) {
             return [
@@ -269,7 +260,6 @@ class SpkStoneStockChecker
 
     /**
      * @param  array{
-     *     matrixByShape: array<int|string, EloquentCollection<int, DiamondCrtMatrix>>,
      *     microStonesByShape: array<int|string, EloquentCollection<int, MsStone>>,
      *     activePeriod: array{id: int, label: string}|null
      * }  $context
@@ -531,7 +521,6 @@ class SpkStoneStockChecker
     /**
      * @param  Collection<int, SpkStone>  $stones
      * @return array{
-     *     matrixByShape: array<int|string, EloquentCollection<int, DiamondCrtMatrix>>,
      *     microStonesByShape: array<int|string, EloquentCollection<int, MsStone>>,
      *     activePeriod: array{id: int, label: string}|null
      * }
@@ -541,12 +530,6 @@ class SpkStoneStockChecker
         $shapeIds = $stones->pluck('shape_id')->filter()->map(fn (mixed $id): int => (int) $id)->unique()->values()->all();
 
         return [
-            'matrixByShape' => DiamondCrtMatrix::query()
-                ->whereIn('shape_id', $shapeIds)
-                ->orderBy('crt_min')
-                ->get()
-                ->groupBy('shape_id')
-                ->all(),
             'microStonesByShape' => MsStone::query()
                 ->notDeleted()
                 ->whereIn('shape_id', $shapeIds)
@@ -559,7 +542,6 @@ class SpkStoneStockChecker
 
     /**
      * @param  array{
-     *     matrixByShape: array<int|string, EloquentCollection<int, DiamondCrtMatrix>>,
      *     microStonesByShape: array<int|string, EloquentCollection<int, MsStone>>,
      *     activePeriod: array{id: int, label: string}|null
      * }  $context
@@ -578,29 +560,14 @@ class SpkStoneStockChecker
         $shapeId = (int) $stone->shape_id;
 
         return $caratPerPcs >= self::DOSSIER_MIN_CARAT_PER_PCS
-            ? $this->resolveDossierMatch($stone, $caratPerPcs, $this->matrixRangesForShape($context, $shapeId))
+            ? $this->resolveDossierMatch($stone, $caratPerPcs)
             : $this->resolveMicroMatch($stone, $context['microStonesByShape'][$shapeId] ?? null, $context['activePeriod']);
     }
 
     /**
-     * @param  array{matrixByShape: array<int|string, EloquentCollection<int, DiamondCrtMatrix>>, microStonesByShape: array<int|string, EloquentCollection<int, MsStone>>, activePeriod: array{id: int, label: string}|null}  $context
-     * @return EloquentCollection<int, DiamondCrtMatrix>
-     */
-    private function matrixRangesForShape(array $context, int $shapeId): EloquentCollection
-    {
-        $shapeRanges = $context['matrixByShape'][$shapeId] ?? null;
-
-        return $this->matrixCatalog->rangesForShape(
-            $shapeId,
-            $shapeRanges instanceof EloquentCollection ? $shapeRanges : null,
-        );
-    }
-
-    /**
-     * @param  EloquentCollection<int, DiamondCrtMatrix>  $ranges
      * @return array{source: 'dossier', requiredPcs: int, note: string|null, dossierRange: DiamondCrtMatrix|null, microStoneIds: list<int>, periodId: int|null}
      */
-    private function resolveDossierMatch(SpkStone $stone, float $caratPerPcs, EloquentCollection $ranges): array
+    private function resolveDossierMatch(SpkStone $stone, float $caratPerPcs): array
     {
         $match = [
             'source' => self::SOURCE_DOSSIER,
@@ -615,18 +582,15 @@ class SpkStoneStockChecker
             return [...$match, 'note' => 'Bentuk batu belum diisi.'];
         }
 
-        $range = $ranges->first(fn (DiamondCrtMatrix $range): bool => $caratPerPcs >= (float) $range->crt_min - self::TOLERANCE
-            && $caratPerPcs <= (float) $range->crt_max + self::TOLERANCE);
+        $range = $this->matrixCatalog->matchingRange($caratPerPcs);
 
         if ($range === null) {
-            return [...$match, 'note' => 'Bentuk dan CRT ini tidak ada di Matrix CRT Dossier.'];
+            return [...$match, 'note' => 'CRT ini tidak ada di Matrix CRT Dossier.'];
         }
-
-        $shapeName = $stone->shape->name ?? "Shape #{$stone->shape_id}";
 
         return [
             ...$match,
-            'note' => "{$shapeName}, range {$range->crt_min} – {$range->crt_max} ct",
+            'note' => "Range CRT {$range->crt_min} – {$range->crt_max} ct",
             'dossierRange' => $range,
         ];
     }

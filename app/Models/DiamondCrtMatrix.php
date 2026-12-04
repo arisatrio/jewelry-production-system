@@ -59,10 +59,9 @@ class DiamondCrtMatrix extends Model
      * @param  Builder<DiamondCrtMatrix>  $query
      * @return Builder<DiamondCrtMatrix>
      */
-    public function scopeMatching(Builder $query, int $shapeId, float $crt): Builder
+    public function scopeMatchingCrt(Builder $query, float $crt): Builder
     {
-        return $query->where('shape_id', $shapeId)
-            ->where('crt_min', '<=', $crt)
+        return $query->where('crt_min', '<=', $crt)
             ->where('crt_max', '>=', $crt);
     }
 
