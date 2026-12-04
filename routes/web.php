@@ -113,6 +113,10 @@ Route::middleware(['auth'])->group(function () {
         ->name('faktur-barang-jadi.select.spks');
     Route::get('faktur-barang-jadi/import/template', [FakturBarangJadiController::class, 'importTemplate'])
         ->name('faktur-barang-jadi.import-template');
+    Route::post('faktur-barang-jadi/import/preview', [FakturBarangJadiController::class, 'importPreview'])
+        ->name('faktur-barang-jadi.import.preview');
+    Route::post('faktur-barang-jadi/import/confirm', [FakturBarangJadiController::class, 'importConfirm'])
+        ->name('faktur-barang-jadi.import.confirm');
     Route::post('faktur-barang-jadi/import', [FakturBarangJadiController::class, 'import'])
         ->name('faktur-barang-jadi.import');
     Route::get('faktur-barang-jadi/print/receipt', [FakturBarangJadiController::class, 'receiptHistory'])

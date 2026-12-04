@@ -41,6 +41,29 @@ function createFakturBarangJadiImportUploadForTest(array $rows): UploadedFile
     );
 }
 
+function importFakturBarangJadiViaPreviewAndConfirm(User $user, UploadedFile $file): void
+{
+    $preview = test()
+        ->actingAs($user)
+        ->postJson(route('faktur-barang-jadi.import.preview'), [
+            'file' => $file,
+        ]);
+
+    $preview->assertOk()
+        ->assertJsonPath('valid', true);
+
+    $previewToken = $preview->json('previewToken');
+    expect($previewToken)->toBeString();
+
+    test()
+        ->actingAs($user)
+        ->from(route('faktur-barang-jadi.index'))
+        ->post(route('faktur-barang-jadi.import.confirm'), [
+            'preview_token' => $previewToken,
+        ])
+        ->assertRedirect(route('faktur-barang-jadi.index'));
+}
+
 function createDoneBarangJadiProductionForImport(string $spkNo): Production
 {
     $production = Production::factory()->create([
@@ -100,12 +123,8 @@ test('faktur barang jadi import creates receipt and send_to_merch_date from exce
         ],
     ]);
 
-    $this->actingAs(User::factory()->create())
-        ->from(route('faktur-barang-jadi.index'))
-        ->post(route('faktur-barang-jadi.import'), [
-            'file' => $file,
-        ])
-        ->assertRedirect(route('faktur-barang-jadi.index'));
+    $user = User::factory()->create();
+    importFakturBarangJadiViaPreviewAndConfirm($user, $file);
 
     $receipt = SerahTerimaFakturBarangJadi::query()->where('doc_no', $docNo)->first();
 
@@ -176,12 +195,7 @@ test('faktur barang jadi import completes in progress production', function () {
         ],
     ]);
 
-    $this->actingAs(User::factory()->create())
-        ->from(route('faktur-barang-jadi.index'))
-        ->post(route('faktur-barang-jadi.import'), [
-            'file' => $file,
-        ])
-        ->assertRedirect(route('faktur-barang-jadi.index'));
+    importFakturBarangJadiViaPreviewAndConfirm(User::factory()->create(), $file);
 
     $production->refresh();
 
@@ -206,6 +220,42 @@ test('faktur barang jadi import completes in progress production', function () {
     }
 });
 
+test('faktur barang jadi import preview returns receipts without persisting', function () {
+    $spkNo = 'TEST-FBJ-PREVIEW-'.Str::upper(Str::random(6));
+    createDoneBarangJadiProductionForImport($spkNo);
+    $docNo = 'PREVIEW/FBJ/'.Str::upper(Str::random(6));
+
+    $file = createFakturBarangJadiImportUploadForTest([
+        [
+            $docNo,
+            '2026-10-01',
+            'Workshop',
+            'Store',
+            $spkNo,
+            '',
+            '2.00',
+            '',
+            '',
+            '',
+        ],
+    ]);
+
+    $user = User::factory()->create();
+
+    test()
+        ->actingAs($user)
+        ->postJson(route('faktur-barang-jadi.import.preview'), [
+            'file' => $file,
+        ])
+        ->assertOk()
+        ->assertJsonPath('summary.receiptCount', 1)
+        ->assertJsonPath('summary.spkCount', 1)
+        ->assertJsonPath('receipts.0.docNo', $docNo);
+
+    expect(SerahTerimaFakturBarangJadi::query()->where('doc_no', $docNo)->exists())
+        ->toBeFalse();
+});
+
 test('faktur barang jadi import rejects invalid spreadsheet headers', function () {
     Storage::disk('local')->makeDirectory('framework/testing');
     $relativePath = 'framework/testing/invalid-faktur-bj-import.xlsx';
@@ -227,9 +277,9 @@ test('faktur barang jadi import rejects invalid spreadsheet headers', function (
     );
 
     $this->actingAs(User::factory()->create())
-        ->from(route('faktur-barang-jadi.index'))
-        ->post(route('faktur-barang-jadi.import'), [
+        ->postJson(route('faktur-barang-jadi.import.preview'), [
             'file' => $file,
         ])
-        ->assertSessionHasErrors('file');
+        ->assertUnprocessable()
+        ->assertJsonValidationErrors('file');
 });

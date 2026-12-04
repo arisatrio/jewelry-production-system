@@ -9,8 +9,10 @@ use App\Models\SerahTerimaFakturBarangJadi;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
+use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 use PhpOffice\PhpSpreadsheet\IOFactory;
@@ -50,7 +52,172 @@ class FakturBarangJadiImporter
      *     errors: list<array{row: int, messages: list<string>}>
      * }
      */
+    /**
+     * @return array{
+     *     valid: bool,
+     *     previewToken?: string,
+     *     summary?: array{receiptCount: int, spkCount: int},
+     *     receipts?: list<array{
+     *         docNo: string,
+     *         tanggal: string,
+     *         dari: string,
+     *         untuk: string,
+     *         items: list<array{spkNo: string, plu: string|null, lastWeight: string|null}>
+     *     }>,
+     *     errors?: list<array{row: int, messages: list<string>}>
+     * }
+     */
+    public function preview(UploadedFile $file, int $userId): array
+    {
+        $built = $this->parseAndBuildGroups($file);
+
+        if ($built['errors'] !== []) {
+            return [
+                'valid' => false,
+                'errors' => $built['errors'],
+            ];
+        }
+
+        if ($built['groups'] === []) {
+            throw ValidationException::withMessages([
+                'file' => 'Tidak ada faktur yang dapat diimport.',
+            ]);
+        }
+
+        $previewToken = (string) Str::uuid();
+        $spkCount = collect($built['groups'])
+            ->sum(fn (array $group): int => $group['productions']->count());
+
+        Cache::put(
+            $this->previewCacheKey($userId, $previewToken),
+            $this->serializeGroups($built['groups']),
+            now()->addHour(),
+        );
+
+        return [
+            'valid' => true,
+            'previewToken' => $previewToken,
+            'summary' => [
+                'receiptCount' => count($built['groups']),
+                'spkCount' => $spkCount,
+            ],
+            'receipts' => $this->presentGroupsForPreview($built['groups']),
+        ];
+    }
+
+    public function commit(string $previewToken, int $userId, string $actor): array
+    {
+        if (! $this->receipts->tableAvailable()) {
+            throw ValidationException::withMessages([
+                'preview_token' => 'Penyimpanan faktur barang jadi belum tersedia di database.',
+            ]);
+        }
+
+        $cacheKey = $this->previewCacheKey($userId, $previewToken);
+        $cached = Cache::get($cacheKey);
+
+        if (! is_array($cached) || $cached === []) {
+            throw ValidationException::withMessages([
+                'preview_token' => 'Pratinjau import sudah kedaluwarsa. Unggah ulang file Excel.',
+            ]);
+        }
+
+        $groups = $this->hydrateGroups($cached);
+
+        $result = $this->persistGroups($groups, $actor);
+
+        Cache::forget($cacheKey);
+
+        return $result;
+    }
+
+    /**
+     * @return array{
+     *     importedReceipts: int,
+     *     importedSpk: int,
+     *     errors: list<array{row: int, messages: list<string>}>
+     * }
+     */
     public function import(UploadedFile $file, string $actor): array
+    {
+        $built = $this->parseAndBuildGroups($file);
+
+        if ($built['errors'] !== []) {
+            return [
+                'importedReceipts' => 0,
+                'importedSpk' => 0,
+                'errors' => $built['errors'],
+            ];
+        }
+
+        if ($built['groups'] === []) {
+            throw ValidationException::withMessages([
+                'file' => 'Tidak ada faktur yang dapat diimport.',
+            ]);
+        }
+
+        return $this->persistGroups($built['groups'], $actor);
+    }
+
+    /**
+     * @param  list<array{
+     *     doc_no: string|null,
+     *     tanggal: string,
+     *     dari: string,
+     *     untuk: string,
+     *     workflow: string,
+     *     diserahkan_oleh: string|null,
+     *     diketahui_oleh: string|null,
+     *     diterima_oleh: string|null,
+     *     productions: Collection<int, Production>,
+     *     plu_by_row_id: array<int, string>,
+     *     last_weight_by_row_id: array<int, string>,
+     * }>  $groups
+     * @return array{
+     *     importedReceipts: int,
+     *     importedSpk: int,
+     *     errors: list<array{row: int, messages: list<string>}>
+     * }
+     */
+    private function persistGroups(array $groups, string $actor): array
+    {
+        $importedReceipts = 0;
+        $importedSpk = 0;
+
+        DB::connection('third')->transaction(function () use ($groups, $actor, &$importedReceipts, &$importedSpk): void {
+            foreach ($groups as $group) {
+                $this->receipts->createReceiptFromImport($group, $actor, $this->docNumberGenerator);
+                $importedReceipts++;
+                $importedSpk += $group['productions']->count();
+            }
+        });
+
+        return [
+            'importedReceipts' => $importedReceipts,
+            'importedSpk' => $importedSpk,
+            'errors' => [],
+        ];
+    }
+
+    /**
+     * @return array{
+     *     errors: list<array{row: int, messages: list<string>}>,
+     *     groups: list<array{
+     *         doc_no: string|null,
+     *         tanggal: string,
+     *         dari: string,
+     *         untuk: string,
+     *         workflow: string,
+     *         diserahkan_oleh: string|null,
+     *         diketahui_oleh: string|null,
+     *         diterima_oleh: string|null,
+     *         productions: Collection<int, Production>,
+     *         plu_by_row_id: array<int, string>,
+     *         last_weight_by_row_id: array<int, string>,
+     *     }>
+     * }
+     */
+    private function parseAndBuildGroups(UploadedFile $file): array
     {
         if (! $this->receipts->tableAvailable()) {
             throw ValidationException::withMessages([
@@ -105,9 +272,8 @@ class FakturBarangJadiImporter
 
         if ($errors !== []) {
             return [
-                'importedReceipts' => 0,
-                'importedSpk' => 0,
                 'errors' => $errors,
+                'groups' => [],
             ];
         }
 
@@ -115,34 +281,176 @@ class FakturBarangJadiImporter
 
         if ($errors !== []) {
             return [
-                'importedReceipts' => 0,
-                'importedSpk' => 0,
                 'errors' => $errors,
+                'groups' => [],
+            ];
+        }
+
+        return [
+            'errors' => [],
+            'groups' => $groups,
+        ];
+    }
+
+    private function previewCacheKey(int $userId, string $previewToken): string
+    {
+        return "faktur-bj-import-preview:{$userId}:{$previewToken}";
+    }
+
+    /**
+     * @param  list<array{
+     *     doc_no: string|null,
+     *     tanggal: string,
+     *     dari: string,
+     *     untuk: string,
+     *     workflow: string,
+     *     diserahkan_oleh: string|null,
+     *     diketahui_oleh: string|null,
+     *     diterima_oleh: string|null,
+     *     productions: Collection<int, Production>,
+     *     plu_by_row_id: array<int, string>,
+     *     last_weight_by_row_id: array<int, string>,
+     * }>  $groups
+     * @return list<array<string, mixed>>
+     */
+    private function serializeGroups(array $groups): array
+    {
+        return collect($groups)
+            ->map(fn (array $group): array => [
+                'doc_no' => $group['doc_no'],
+                'tanggal' => $group['tanggal'],
+                'dari' => $group['dari'],
+                'untuk' => $group['untuk'],
+                'workflow' => $group['workflow'],
+                'diserahkan_oleh' => $group['diserahkan_oleh'],
+                'diketahui_oleh' => $group['diketahui_oleh'],
+                'diterima_oleh' => $group['diterima_oleh'],
+                'production_row_ids' => $group['productions']
+                    ->map(fn (Production $production): int => (int) $production->row_id)
+                    ->values()
+                    ->all(),
+                'plu_by_row_id' => $group['plu_by_row_id'],
+                'last_weight_by_row_id' => $group['last_weight_by_row_id'],
+            ])
+            ->all();
+    }
+
+    /**
+     * @param  list<array<string, mixed>>  $serialized
+     * @return list<array{
+     *     doc_no: string|null,
+     *     tanggal: string,
+     *     dari: string,
+     *     untuk: string,
+     *     workflow: string,
+     *     diserahkan_oleh: string|null,
+     *     diketahui_oleh: string|null,
+     *     diterima_oleh: string|null,
+     *     productions: Collection<int, Production>,
+     *     plu_by_row_id: array<int, string>,
+     *     last_weight_by_row_id: array<int, string>,
+     * }>
+     */
+    private function hydrateGroups(array $serialized): array
+    {
+        $rowIds = collect($serialized)
+            ->flatMap(fn (array $group): array => $group['production_row_ids'] ?? [])
+            ->map(fn (mixed $id): int => (int) $id)
+            ->unique()
+            ->values()
+            ->all();
+
+        $productionsById = Production::query()
+            ->notDeleted()
+            ->whereIn('row_id', $rowIds)
+            ->get()
+            ->keyBy('row_id');
+
+        $groups = [];
+
+        foreach ($serialized as $group) {
+            $productions = collect($group['production_row_ids'] ?? [])
+                ->map(fn (mixed $id): ?Production => $productionsById->get((int) $id))
+                ->filter(fn (?Production $production): bool => $production !== null)
+                ->values();
+
+            if ($productions->isEmpty()) {
+                continue;
+            }
+
+            $groups[] = [
+                'doc_no' => $group['doc_no'] ?? null,
+                'tanggal' => (string) ($group['tanggal'] ?? ''),
+                'dari' => (string) ($group['dari'] ?? ''),
+                'untuk' => (string) ($group['untuk'] ?? ''),
+                'workflow' => (string) ($group['workflow'] ?? self::DEFAULT_IMPORT_WORKFLOW),
+                'diserahkan_oleh' => $group['diserahkan_oleh'] ?? null,
+                'diketahui_oleh' => $group['diketahui_oleh'] ?? null,
+                'diterima_oleh' => $group['diterima_oleh'] ?? null,
+                'productions' => $productions,
+                'plu_by_row_id' => is_array($group['plu_by_row_id'] ?? null) ? $group['plu_by_row_id'] : [],
+                'last_weight_by_row_id' => is_array($group['last_weight_by_row_id'] ?? null) ? $group['last_weight_by_row_id'] : [],
             ];
         }
 
         if ($groups === []) {
             throw ValidationException::withMessages([
-                'file' => 'Tidak ada faktur yang dapat diimport.',
+                'preview_token' => 'Data SPK pada pratinjau tidak lagi valid.',
             ]);
         }
 
-        $importedReceipts = 0;
-        $importedSpk = 0;
+        return $groups;
+    }
 
-        DB::connection('third')->transaction(function () use ($groups, $actor, &$importedReceipts, &$importedSpk): void {
-            foreach ($groups as $group) {
-                $this->receipts->createReceiptFromImport($group, $actor, $this->docNumberGenerator);
-                $importedReceipts++;
-                $importedSpk += $group['productions']->count();
+    /**
+     * @param  list<array{
+     *     doc_no: string|null,
+     *     tanggal: string,
+     *     dari: string,
+     *     untuk: string,
+     *     workflow: string,
+     *     diserahkan_oleh: string|null,
+     *     diketahui_oleh: string|null,
+     *     diterima_oleh: string|null,
+     *     productions: Collection<int, Production>,
+     *     plu_by_row_id: array<int, string>,
+     *     last_weight_by_row_id: array<int, string>,
+     * }>  $groups
+     * @return list<array{
+     *     docNo: string,
+     *     tanggal: string,
+     *     dari: string,
+     *     untuk: string,
+     *     items: list<array{spkNo: string, plu: string|null, lastWeight: string|null}>
+     * }>
+     */
+    private function presentGroupsForPreview(array $groups): array
+    {
+        $receipts = [];
+
+        foreach ($groups as $group) {
+            $items = [];
+
+            foreach ($group['productions'] as $production) {
+                $rowId = (int) $production->row_id;
+
+                $items[] = [
+                    'spkNo' => (string) ($production->spk_no ?? ''),
+                    'plu' => $group['plu_by_row_id'][$rowId] ?? null,
+                    'lastWeight' => $group['last_weight_by_row_id'][$rowId] ?? null,
+                ];
             }
-        });
 
-        return [
-            'importedReceipts' => $importedReceipts,
-            'importedSpk' => $importedSpk,
-            'errors' => [],
-        ];
+            $receipts[] = [
+                'docNo' => filled($group['doc_no']) ? (string) $group['doc_no'] : '(otomatis)',
+                'tanggal' => (string) $group['tanggal'],
+                'dari' => (string) $group['dari'],
+                'untuk' => (string) $group['untuk'],
+                'items' => $items,
+            ];
+        }
+
+        return $receipts;
     }
 
     /**

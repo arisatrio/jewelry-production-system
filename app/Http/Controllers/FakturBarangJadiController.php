@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Http\Requests\AttachFakturBarangJadiSpkRequest;
+use App\Http\Requests\ConfirmImportFakturBarangJadiRequest;
 use App\Http\Requests\ImportFakturBarangJadiRequest;
 use App\Http\Requests\PrintFakturBarangJadiRequest;
 use App\Http\Requests\ReceiveFakturBarangJadiReceiptRequest;
@@ -240,6 +241,37 @@ class FakturBarangJadiController extends Controller
         );
     }
 
+    public function importPreview(
+        ImportFakturBarangJadiRequest $request,
+        FakturBarangJadiImporter $importer,
+    ): JsonResponse {
+        $result = $importer->preview(
+            $request->file('file'),
+            (int) $request->user()->id,
+        );
+
+        if (($result['valid'] ?? false) !== true) {
+            return response()->json($result, 422);
+        }
+
+        return response()->json($result);
+    }
+
+    public function importConfirm(
+        ConfirmImportFakturBarangJadiRequest $request,
+        FakturBarangJadiImporter $importer,
+    ): RedirectResponse {
+        $result = $importer->commit(
+            $request->string('preview_token')->toString(),
+            (int) $request->user()->id,
+            $this->actorName($request),
+        );
+
+        $this->flashFakturBarangJadiImportResult($result);
+
+        return back();
+    }
+
     public function import(
         ImportFakturBarangJadiRequest $request,
         FakturBarangJadiImporter $importer,
@@ -249,6 +281,20 @@ class FakturBarangJadiController extends Controller
             $this->actorName($request),
         );
 
+        $this->flashFakturBarangJadiImportResult($result);
+
+        return back();
+    }
+
+    /**
+     * @param  array{
+     *     importedReceipts: int,
+     *     importedSpk: int,
+     *     errors: list<array{row: int, messages: list<string>}>
+     * }  $result
+     */
+    private function flashFakturBarangJadiImportResult(array $result): void
+    {
         if ($result['importedReceipts'] > 0) {
             $receiptLabel = $result['importedReceipts'] === 1
                 ? '1 faktur'
@@ -282,8 +328,6 @@ class FakturBarangJadiController extends Controller
                 'message' => "Import gagal. {$preview}{$suffix}",
             ]);
         }
-
-        return back();
     }
 
     /**
