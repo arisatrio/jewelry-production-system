@@ -129,7 +129,14 @@ class SpkDiamondPasangBatuRequestRepository
         return SpkDiamond::query()
             ->where('is_deleted', 0)
             ->with($this->productionRelations())
-            ->tap(fn (Builder $builder) => $this->spkDiamondImport->applyEligibleForPasangBatuListing($builder, null));
+            ->tap(fn (Builder $builder) => $this->spkDiamondImport->applyEligibleForPasangBatuListing($builder, null))
+            ->whereNotIn(
+                'spk_row_id',
+                DiamondMounting::query()
+                    ->notDeleted()
+                    ->where('spk_id', '>', 0)
+                    ->select('spk_id'),
+            );
     }
 
     private function withPasangBatuQuery(): Builder
