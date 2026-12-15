@@ -36,7 +36,7 @@ type FakturBarangJadiSpkPickerProps = {
 };
 
 export const FAKTUR_BARANG_JADI_CREATE_INFO =
-    'Hanya SPK produksi selesai — DONE (Rangka) atau DONE (Barang Jadi). Reparasi dan SPK yang belum selesai tidak ditampilkan.';
+    'Hanya SPK produksi selesai — DONE (Rangka) atau DONE (Barang Jadi). SPK yang belum selesai tidak ditampilkan.';
 
 const SEARCH_DEBOUNCE_MS = 300;
 

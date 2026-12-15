@@ -42,7 +42,7 @@ test('faktur barang jadi create page returns lightweight inertia props', functio
         );
 });
 
-test('faktur barang jadi search spks returns only completed non reparasi spk', function () {
+test('faktur barang jadi search spks returns completed spk including reparasi', function () {
     $customer = 'Faktur BJ '.strtoupper(fake()->unique()->lexify('??????'));
 
     Production::factory()->create([
@@ -97,23 +97,25 @@ test('faktur barang jadi search spks returns only completed non reparasi spk', f
 
     $user = User::factory()->create();
 
-    $this->actingAs($user)
+    $response = $this->actingAs($user)
         ->getJson(route('faktur-barang-jadi.select.spks', ['search' => $customer]))
         ->assertOk()
-        ->assertJsonPath('meta.total', 1)
-        ->assertJsonPath('data.0.spkNo', $doneBarangJadi->spk_no)
-        ->assertJsonPath('data.0.rowId', (int) $doneBarangJadi->row_id)
-        ->assertJsonStructure([
-            'data' => [[
-                'spkImageUrl',
-                'typeSkuLabel',
-                'itemDescription',
-                'skuAssigned',
-                'prosesTerakhir',
-                'prosesTerakhirDate',
-                'lastWeight',
-            ]],
-        ]);
+        ->assertJsonPath('meta.total', 2);
+
+    expect(collect($response->json('data'))->pluck('spkNo')->all())
+        ->toContain($doneBarangJadi->spk_no, $reparasi->spk_no);
+
+    $response->assertJsonStructure([
+        'data' => [[
+            'spkImageUrl',
+            'typeSkuLabel',
+            'itemDescription',
+            'skuAssigned',
+            'prosesTerakhir',
+            'prosesTerakhirDate',
+            'lastWeight',
+        ]],
+    ]);
 });
 
 test('faktur barang jadi search spks excludes spk already on open receipt', function () {

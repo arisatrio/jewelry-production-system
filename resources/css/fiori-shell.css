@@ -123,6 +123,7 @@ ui5-shellbar[breakpoint-size='XXL'] {
 
 .shellHeaderWrap {
     position: relative;
+    z-index: 45;
 }
 
 .shellHeaderWrap ui5-shellbar {

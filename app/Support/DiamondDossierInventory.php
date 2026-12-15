@@ -890,6 +890,27 @@ class DiamondDossierInventory
     }
 
     /**
+     * Opsi dossier untuk id tertentu tanpa filter ketersediaan (mis. batu yang sudah dialokasikan ke SPK).
+     *
+     * @param  list<int>  $diamondIds
+     * @return list<array{value: string, label: string, description: string, code: string|null, diamondType: string|null, shape: string|null, certificate: string|null, crt: string|null}>
+     */
+    public function mountingOptionsForIds(array $diamondIds): array
+    {
+        if ($diamondIds === []) {
+            return [];
+        }
+
+        return array_values($this->filteredQuery('', null)
+            ->whereIn('diamond.row_id', $diamondIds)
+            ->orderBy('diamond.doc_no')
+            ->orderBy('diamond.row_id')
+            ->get()
+            ->map(fn (object $diamond): array => $this->toMountingOption($diamond))
+            ->all());
+    }
+
+    /**
      * @param  list<int>  $diamondIds
      * @return list<int>
      */

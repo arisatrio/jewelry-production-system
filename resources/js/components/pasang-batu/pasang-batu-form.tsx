@@ -169,13 +169,25 @@ export function PasangBatuForm({
     craftsmanOptions,
     stoneOptions,
     shapeOptions,
-    diamondOptions,
+    diamondOptions: baseDiamondOptions,
     initialValues,
     allowMountingId = null,
 }: PasangBatuFormProps) {
     const { data, setData, post, put, processing, errors, transform } =
         useForm<PasangBatuFormValues>(initialValues);
     const [spkDialogOpen, setSpkDialogOpen] = useState(false);
+    const [importedDiamondOptions, setImportedDiamondOptions] = useState<
+        PasangBatuDiamondOption[]
+    >([]);
+    const diamondOptions = [
+        ...baseDiamondOptions,
+        ...importedDiamondOptions.filter(
+            (imported) =>
+                !baseDiamondOptions.some(
+                    (option) => option.value === imported.value,
+                ),
+        ),
+    ];
     const [spkDiamondDialogOpen, setSpkDiamondDialogOpen] = useState(false);
     const [importingSpkDiamond, setImportingSpkDiamond] = useState(false);
     const [spkDiamondImportError, setSpkDiamondImportError] = useState<
@@ -284,6 +296,7 @@ export function PasangBatuForm({
                             notes: string;
                         }>;
                         diamonds: Array<{ diamondId: number }>;
+                        diamondOptions: PasangBatuDiamondOption[];
                         mountedStones: Array<{
                             diamondCode: string;
                             shapeId: number | null;
@@ -295,6 +308,7 @@ export function PasangBatuForm({
                 };
 
                 const imported = payload.data;
+                setImportedDiamondOptions(imported.diamondOptions ?? []);
                 const nextSpk = {
                     spk_id: String(imported.spk.rowId),
                     spk_no: imported.spk.spkNo ?? '',

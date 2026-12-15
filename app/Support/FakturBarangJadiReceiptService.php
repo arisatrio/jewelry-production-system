@@ -197,14 +197,6 @@ class FakturBarangJadiReceiptService
                 ]);
             }
 
-            if ($production->spk_type === SpkService::REPARATION_TYPE) {
-                throw ValidationException::withMessages([
-                    'ids' => [
-                        "SPK {$production->spk_no} bertipe Reparasi tidak bisa difakturkan di sini.",
-                    ],
-                ]);
-            }
-
             if (isset($blockedIds[$rowId])) {
                 throw ValidationException::withMessages([
                     'ids' => [

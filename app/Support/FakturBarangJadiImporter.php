@@ -529,7 +529,6 @@ class FakturBarangJadiImporter
             $productions = Production::query()
                 ->notDeleted()
                 ->whereIn('spk_no', $spkNos)
-                ->where('spk_type', '!=', SpkService::REPARATION_TYPE)
                 ->get()
                 ->keyBy(fn (Production $production): string => (string) $production->spk_no);
 

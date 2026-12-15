@@ -15,6 +15,7 @@ class SpkDiamondPasangBatuImport
     public function __construct(
         private readonly SpkDiamondDocumentService $documents,
         private readonly ProductionOrderTypeLabel $orderTypeLabel,
+        private readonly DiamondDossierInventory $diamondDossierInventory,
     ) {}
 
     /**
@@ -136,7 +137,8 @@ class SpkDiamondPasangBatuImport
      *     },
      *     settingStones: list<array{stoneId: int, pcs: string, crt: string, notes: string}>,
      *     diamonds: list<array{diamondId: int}>,
-     *     mountedStones: list<array{diamondCode: string, shapeId: int|null, pcs: string, crt: string, size: string}>
+     *     mountedStones: list<array{diamondCode: string, shapeId: int|null, pcs: string, crt: string, size: string}>,
+     *     diamondOptions: list<array<string, mixed>>
      * }
      */
     public function importFormPayload(SpkDiamond $document, ?int $allowLinkedMountingId = null): array
@@ -168,6 +170,12 @@ class SpkDiamondPasangBatuImport
                 : null,
             'spk' => $this->productionSelectorRow($production),
             ...$stoneLines,
+            'diamondOptions' => $this->diamondDossierInventory->mountingOptionsForIds(
+                array_map(
+                    static fn (array $diamond): int => (int) $diamond['diamondId'],
+                    $stoneLines['diamonds'],
+                ),
+            ),
         ];
     }
 

@@ -152,6 +152,47 @@ test('faktur barang jadi receipt updates spk location only when received', funct
         );
 });
 
+test('faktur barang jadi receipt store accepts reparasi spk', function () {
+    $production = Production::factory()->create([
+        'spk_type' => 'Reparasi',
+        'status' => 'SPK010',
+        'last_process' => 'Poles Barang Jadi',
+        'is_inprocess' => 1,
+        'location' => 'Workshop',
+        'is_deleted' => 0,
+    ]);
+
+    if (Schema::connection('third')->hasColumn('spk', 'foto_brj')) {
+        $production->forceFill(['foto_brj' => 'test/foto-brj-reparasi-'.$production->row_id.'.jpg'])->save();
+    }
+
+    DB::connection('third')->table('polishfinishedgood')->insertGetId([
+        'doc_no' => 'TEST-FBJ-REP-RCP-'.$production->row_id,
+        'process_name' => 'Poles Barang Jadi',
+        'spk_id' => $production->row_id,
+        'status' => 'RPFDONE',
+        'is_deleted' => 0,
+        'created_date' => now(),
+        'created_by' => 'system',
+    ], 'row_id');
+
+    $handedBy = Employee::factory()->create();
+    $acknowledgedBy = Employee::factory()->create();
+    $user = User::factory()->create();
+
+    $this->actingAs($user)
+        ->postJson(route('faktur-barang-jadi.print.receipt.store'), [
+            'ids' => [$production->row_id],
+            'tanggal' => '2099-10-17',
+            'dari' => 'Workshop',
+            'untuk' => 'Store',
+            'diserahkan_oleh' => $handedBy->nama_lengkap,
+            'diketahui_oleh' => $acknowledgedBy->nama_lengkap,
+        ])
+        ->assertCreated()
+        ->assertJsonPath('workflowStatus', FakturBarangJadiWorkflowStatus::CREATED);
+});
+
 test('faktur barang jadi receipt store rejects spk without foto barang jadi', function () {
     if (! Schema::connection('third')->hasColumn('spk', 'foto_brj')) {
         $this->markTestSkipped('Column spk.foto_brj is not available.');

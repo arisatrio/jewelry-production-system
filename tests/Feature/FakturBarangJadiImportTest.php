@@ -64,11 +64,11 @@ function importFakturBarangJadiViaPreviewAndConfirm(User $user, UploadedFile $fi
         ->assertRedirect(route('faktur-barang-jadi.index'));
 }
 
-function createDoneBarangJadiProductionForImport(string $spkNo): Production
+function createDoneBarangJadiProductionForImport(string $spkNo, string $spkType = 'Exchange'): Production
 {
     $production = Production::factory()->create([
         'spk_no' => $spkNo,
-        'spk_type' => 'Exchange',
+        'spk_type' => $spkType,
         'status' => 'SPK010',
         'last_process' => 'Poles Barang Jadi',
         'is_inprocess' => 1,
@@ -218,6 +218,34 @@ test('faktur barang jadi import completes in progress production', function () {
         }
 
     }
+});
+
+test('faktur barang jadi import accepts reparasi spk', function () {
+    $spkNo = 'TEST-FBJ-REP-'.Str::upper(Str::random(6));
+    $production = createDoneBarangJadiProductionForImport($spkNo, 'Reparasi');
+    $docNo = 'IMPORT/FBJ-REP/'.Str::upper(Str::random(6));
+
+    $file = createFakturBarangJadiImportUploadForTest([
+        [
+            $docNo,
+            '2026-09-18',
+            'Workshop',
+            'Store',
+            $spkNo,
+            '',
+            '4,66',
+            '',
+            '',
+            '',
+        ],
+    ]);
+
+    importFakturBarangJadiViaPreviewAndConfirm(User::factory()->create(), $file);
+
+    $receipt = SerahTerimaFakturBarangJadi::query()->where('doc_no', $docNo)->first();
+
+    expect($receipt)->not->toBeNull()
+        ->and($receipt->spk_row_ids)->toBe([(int) $production->row_id]);
 });
 
 test('faktur barang jadi import preview returns receipts without persisting', function () {

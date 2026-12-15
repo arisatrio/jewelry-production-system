@@ -117,6 +117,7 @@ test('pasang batu can search and import eligible spk diamond payload', function 
 
     $microStone = MsStone::factory()->create([
         'name' => 'Mikro Pasang Batu Import',
+        'mounting_rate' => 0,
     ]);
 
     $production = Production::factory()->create([

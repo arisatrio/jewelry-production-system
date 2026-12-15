@@ -2,7 +2,9 @@
 
 use App\Models\DiamondMounting;
 use App\Models\Production;
+use App\Models\SpkDiamond;
 use App\Models\SpkStone;
+use App\Support\SpkDiamondStatus;
 use App\Support\SpkStoneAllocationService;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
@@ -224,4 +226,73 @@ test('pasang batu create page only offers available dossier diamonds', function 
         ->and($availableOption['label'])->toContain('0.500 ct')
         ->and($options->has((string) $usedDiamondId))->toBeFalse()
         ->and($options->has((string) $deletedDiamondId))->toBeFalse();
+});
+
+test('pasang batu create from spk diamond exposes reserved dossier diamond options', function () {
+    foreach (['spkstone_allocation', 'spk_diamond'] as $table) {
+        if (! Schema::connection('third')->hasTable($table)) {
+            $this->markTestSkipped("Table {$table} is not available.");
+        }
+    }
+
+    $production = createMountingProductionForTest();
+    $diamondId = createMountingDossierDiamondForTest(['certificate' => 'GIA-RSV']);
+    $lineId = (int) (SpkStone::factory()->create([
+        'row_id' => $production->row_id,
+    ])->line_id ?? 0);
+
+    DB::connection('third')->table('spkstone_allocation')->insert([
+        'line_id' => $lineId,
+        'source' => SpkStoneAllocationService::SOURCE_DOSSIER,
+        'diamond_id' => $diamondId,
+        'msstone_id' => null,
+        'period_id' => null,
+        'reserved_pcs' => 1,
+        'reserved_crt' => '0.500',
+        'status' => SpkStoneAllocationService::STATUS_RESERVED,
+        'is_deleted' => 0,
+        'created_date' => now(),
+        'created_by' => 'tester',
+        'modified_date' => now(),
+        'modified_by' => 'tester',
+        'deleted_date' => null,
+        'deleted_by' => null,
+    ]);
+
+    $spkDiamond = SpkDiamond::query()->create([
+        'doc_no' => 'MKDM/RSV/'.Str::upper(Str::random(4)),
+        'tanggal' => '2026-11-05',
+        'spk_row_id' => $production->row_id,
+        'spk_no' => $production->spk_no,
+        'jumlah_baris' => 1,
+        'status' => SpkDiamondStatus::RECEIVED_BY_WORKSHOP,
+        'diamondmounting_id' => null,
+        'items' => [[
+            'allocationRowId' => 888002,
+            'source' => SpkStoneAllocationService::SOURCE_DOSSIER,
+            'diamondId' => $diamondId,
+            'certificate' => 'GIA-RSV',
+            'shape' => 'Round (R)',
+            'reservedPcs' => '1',
+            'reservedCrt' => '0.500',
+        ]],
+        'is_deleted' => 0,
+        'created_date' => now(),
+        'created_by' => 'test',
+    ]);
+
+    $response = $this->get(route('pasang-batu.create', ['spk_diamond_id' => $spkDiamond->row_id]))
+        ->assertOk()
+        ->assertInertia(fn ($page) => $page->where('form.diamonds', [['diamondId' => $diamondId]]));
+
+    $option = collect($response->inertiaProps()['diamondOptions'])->firstWhere('value', (string) $diamondId);
+
+    expect($option)->not->toBeNull()
+        ->and($option['certificate'])->toBe('GIA-RSV')
+        ->and($option['crt'])->toBe('0.500');
+
+    $this->getJson(route('pasang-batu.select.spk-diamonds.import', $spkDiamond))
+        ->assertOk()
+        ->assertJsonPath('data.diamondOptions.0.value', (string) $diamondId)
+        ->assertJsonPath('data.diamondOptions.0.certificate', 'GIA-RSV');
 });

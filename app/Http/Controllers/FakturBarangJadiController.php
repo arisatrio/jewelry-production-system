@@ -89,7 +89,6 @@ class FakturBarangJadiController extends Controller
         $page = Production::query()
             ->with(['sku', 'categoryPrefix'])
             ->notDeleted()
-            ->where('spk_type', '!=', SpkService::REPARATION_TYPE)
             ->tap(fn (Builder $query) => $analytics->constrainToCompletedProduction($query))
             ->when($fakturBelumOnly, function (Builder $query) use ($blockedIds): void {
                 $issuedIds = array_keys($blockedIds);
@@ -365,7 +364,6 @@ class FakturBarangJadiController extends Controller
             ->with(['sku', 'categoryPrefix'])
             ->notDeleted()
             ->whereIn('row_id', $ids)
-            ->where('spk_type', '!=', SpkService::REPARATION_TYPE)
             ->get()
             ->sortBy(fn (Production $production): int|false => array_search((int) $production->row_id, $ids, true))
             ->values();
@@ -490,7 +488,6 @@ class FakturBarangJadiController extends Controller
             ->with(['sku', 'categoryPrefix'])
             ->notDeleted()
             ->whereIn('row_id', $ids)
-            ->where('spk_type', '!=', SpkService::REPARATION_TYPE)
             ->get()
             ->sortBy(fn (Production $production): int|false => array_search((int) $production->row_id, $ids, true))
             ->values();
@@ -722,7 +719,6 @@ class FakturBarangJadiController extends Controller
             ->with(['sku', 'categoryPrefix'])
             ->notDeleted()
             ->whereIn('row_id', $sentRowIds)
-            ->where('spk_type', '!=', SpkService::REPARATION_TYPE)
             ->when($search !== '', function (Builder $query) use ($search): void {
                 $query->where(function (Builder $query) use ($search): void {
                     $query->where('spk_no', 'like', "%{$search}%")

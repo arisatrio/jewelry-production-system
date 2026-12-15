@@ -316,6 +316,7 @@ class DiamondMountingController extends Controller
         ];
 
         $spkDiamondId = $request->integer('spk_diamond_id');
+        $diamondOptions = $stoneSynchronizer->diamondOptions();
 
         if ($spkDiamondId > 0) {
             $spkDiamond = SpkDiamond::query()
@@ -327,6 +328,11 @@ class DiamondMountingController extends Controller
                 try {
                     $imported = $spkDiamondImport->importFormPayload($spkDiamond);
                     $form = $this->createFormFromSpkDiamondImport($imported, $form);
+                    $diamondOptions = collect($diamondOptions)
+                        ->concat($imported['diamondOptions'])
+                        ->unique('value')
+                        ->values()
+                        ->all();
                 } catch (InvalidArgumentException|HttpException) {
                     // Prefill optional — form tetap kosong jika impor gagal.
                 }
@@ -339,7 +345,7 @@ class DiamondMountingController extends Controller
             'craftsmanOptions' => $this->craftsmanOptions(),
             'stoneOptions' => $stoneSynchronizer->stoneOptions(),
             'shapeOptions' => $stoneSynchronizer->shapeOptions(),
-            'diamondOptions' => $stoneSynchronizer->diamondOptions(),
+            'diamondOptions' => $diamondOptions,
             'form' => $form,
         ]);
     }
