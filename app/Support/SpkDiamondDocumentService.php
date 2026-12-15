@@ -225,6 +225,80 @@ class SpkDiamondDocumentService
     }
 
     /**
+     * Dokumen SPK Diamond tanpa baris batu/alokasi, hanya sebagai referensi nomor
+     * (mis. dibuat dari form Pasang Batu dengan mengetik nomor SPK Diamond).
+     */
+    public function storeReferenceOnly(
+        Production $production,
+        string $docNo,
+        string $actor,
+    ): SpkDiamond {
+        if (! $this->tableAvailable()) {
+            throw new HttpException(503, 'Penyimpanan SPK Pasang Batu belum tersedia.');
+        }
+
+        $now = now();
+
+        return DB::connection('third')->transaction(function () use ($production, $docNo, $actor, $now): SpkDiamond {
+            $attributes = [
+                'doc_no' => $docNo,
+                'tanggal' => $now->toDateString(),
+                'spk_row_id' => (int) $production->row_id,
+                'spk_no' => filled($production->spk_no) ? (string) $production->spk_no : null,
+                'jumlah_baris' => 0,
+                'allocation_row_ids' => [],
+                'items' => [],
+                'is_deleted' => 0,
+                'created_date' => $now,
+                'created_by' => $actor,
+            ];
+
+            if (SpkDiamondStatus::columnAvailable()) {
+                $attributes['status'] = SpkDiamondStatus::RECEIVED_BY_WORKSHOP;
+            }
+
+            $document = SpkDiamond::query()->create($attributes);
+
+            $this->syncSpkHeaderDocNoWhenEmpty((int) $production->row_id, $docNo, $actor, $now);
+
+            return $document;
+        });
+    }
+
+    private function syncSpkHeaderDocNoWhenEmpty(
+        int $spkRowId,
+        string $docNo,
+        string $actor,
+        DateTimeInterface $now,
+    ): void {
+        $schema = Schema::connection('third');
+
+        if (! $schema->hasColumn('spk', 'spk_diamond_doc_no')) {
+            return;
+        }
+
+        $payload = ['spk_diamond_doc_no' => $docNo];
+
+        if ($schema->hasColumn('spk', 'modified_date')) {
+            $payload['modified_date'] = $now;
+        }
+
+        if ($schema->hasColumn('spk', 'modified_by')) {
+            $payload['modified_by'] = $actor;
+        }
+
+        DB::connection('third')
+            ->table('spk')
+            ->where('row_id', $spkRowId)
+            ->where('is_deleted', 0)
+            ->where(function ($query): void {
+                $query->whereNull('spk_diamond_doc_no')
+                    ->orWhere('spk_diamond_doc_no', '');
+            })
+            ->update($payload);
+    }
+
+    /**
      * @param  array<int, list<array<string, mixed>>>  $allocatedByLineId
      * @return list<array<string, mixed>>
      */

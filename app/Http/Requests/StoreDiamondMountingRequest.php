@@ -63,6 +63,9 @@ class StoreDiamondMountingRequest extends FormRequest
             'spk_diamond_id' => filled($this->input('spk_diamond_id')) && (int) $this->input('spk_diamond_id') > 0
                 ? (int) $this->input('spk_diamond_id')
                 : null,
+            'spk_diamond_doc_no' => filled($this->input('spk_diamond_doc_no'))
+                ? trim((string) $this->input('spk_diamond_doc_no'))
+                : null,
         ]);
     }
 
@@ -116,6 +119,7 @@ class StoreDiamondMountingRequest extends FormRequest
                     fn ($query) => $query->where('is_deleted', 0),
                 ),
             ],
+            'spk_diamond_doc_no' => ['nullable', 'string', 'max:50'],
         ];
     }
 
@@ -396,15 +400,23 @@ class StoreDiamondMountingRequest extends FormRequest
     private function validateSpkDiamondLink(Validator $validator): void
     {
         $spkDiamondId = $this->integer('spk_diamond_id');
+        $errorKey = 'spk_diamond_id';
 
-        if ($spkDiamondId <= 0) {
-            return;
+        if ($spkDiamondId > 0) {
+            $document = SpkDiamond::query()
+                ->where('row_id', $spkDiamondId)
+                ->where('is_deleted', 0)
+                ->first();
+        } else {
+            $docNo = (string) $this->input('spk_diamond_doc_no', '');
+            $errorKey = 'spk_diamond_doc_no';
+
+            if ($docNo === '') {
+                return;
+            }
+
+            $document = app(SpkDiamondPasangBatuImport::class)->findByDocNo($docNo);
         }
-
-        $document = SpkDiamond::query()
-            ->where('row_id', $spkDiamondId)
-            ->where('is_deleted', 0)
-            ->first();
 
         if ($document === null) {
             return;
@@ -414,7 +426,7 @@ class StoreDiamondMountingRequest extends FormRequest
 
         if ($spkId > 0 && (int) $document->spk_row_id !== $spkId) {
             $validator->errors()->add(
-                'spk_diamond_id',
+                $errorKey,
                 'SPK Diamond tidak sesuai dengan SPK produksi yang dipilih.',
             );
         }
@@ -424,7 +436,7 @@ class StoreDiamondMountingRequest extends FormRequest
 
             if (! in_array($status, [SpkDiamondStatus::RECEIVED_BY_WORKSHOP, SpkDiamondStatus::INSTALLED], true)) {
                 $validator->errors()->add(
-                    'spk_diamond_id',
+                    $errorKey,
                     'SPK Diamond harus berstatus Diterima Workshop.',
                 );
             }
@@ -438,7 +450,7 @@ class StoreDiamondMountingRequest extends FormRequest
         try {
             app(SpkDiamondPasangBatuImport::class)->assertEligibleForImport($document, $mountingId);
         } catch (HttpException $exception) {
-            $validator->errors()->add('spk_diamond_id', $exception->getMessage());
+            $validator->errors()->add($errorKey, $exception->getMessage());
         }
     }
 

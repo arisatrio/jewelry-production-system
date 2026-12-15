@@ -267,12 +267,7 @@ class DiamondMountingStoneSynchronizer
         );
         $this->syncDiamondLines($document, $payload['diamonds'] ?? [], $actor);
 
-        $mountedLines = array_values(array_merge(
-            $payload['mounted'] ?? [],
-            $this->mountedLinesFromSetting($settingLines),
-        ));
-
-        $this->syncMountedLines($document, $mountedLines, $actor);
+        $this->syncMountedLines($document, $payload['mounted'] ?? [], $actor);
     }
 
     /**
@@ -572,9 +567,11 @@ class DiamondMountingStoneSynchronizer
     private function mergeMountedDetailWithSetting(array $mounted, array $setting): array
     {
         $seen = [];
+        $seenQuantity = [];
 
         foreach ($mounted as $row) {
             $seen[$this->mountedRowFingerprint($row)] = true;
+            $seenQuantity[$this->mountedQuantityFingerprint($row)] = true;
         }
 
         foreach ($setting as $row) {
@@ -592,11 +589,108 @@ class DiamondMountingStoneSynchronizer
                 continue;
             }
 
+            $quantityFingerprint = $this->mountedQuantityFingerprint($converted);
+
+            if (isset($seenQuantity[$quantityFingerprint])) {
+                continue;
+            }
+
             $mounted[] = $converted;
             $seen[$fingerprint] = true;
+            $seenQuantity[$quantityFingerprint] = true;
         }
 
-        return $mounted;
+        return $this->dedupeDuplicateMountedDetailRows($mounted);
+    }
+
+    /**
+     * @param  list<array{kode: string, shape: string, pcs: int|float|null, crt: string|null, size: string}>  $mounted
+     * @return list<array{kode: string, shape: string, pcs: int|float|null, crt: string|null, size: string}>
+     */
+    private function dedupeDuplicateMountedDetailRows(array $mounted): array
+    {
+        $result = [];
+
+        foreach ($mounted as $row) {
+            $merged = false;
+
+            foreach ($result as $index => $existing) {
+                if ($this->mountedQuantityFingerprint($existing) !== $this->mountedQuantityFingerprint($row)) {
+                    continue;
+                }
+
+                if (! $this->mountedDetailRowsAreDuplicates($existing, $row)) {
+                    continue;
+                }
+
+                $result[$index] = $this->preferMountedDetailRow($existing, $row);
+                $merged = true;
+
+                break;
+            }
+
+            if (! $merged) {
+                $result[] = $row;
+            }
+        }
+
+        return $result;
+    }
+
+    /**
+     * @param  array{kode?: string, shape?: string, size?: string}  $left
+     * @param  array{kode?: string, shape?: string, size?: string}  $right
+     */
+    private function mountedDetailRowsAreDuplicates(array $left, array $right): bool
+    {
+        $leftKode = $this->normalizeMountedKode((string) ($left['kode'] ?? ''));
+        $rightKode = $this->normalizeMountedKode((string) ($right['kode'] ?? ''));
+
+        if ($leftKode === $rightKode) {
+            return true;
+        }
+
+        if ($leftKode === '' || $rightKode === '') {
+            return false;
+        }
+
+        $short = strlen($leftKode) <= strlen($rightKode) ? $leftKode : $rightKode;
+        $long = $short === $leftKode ? $rightKode : $leftKode;
+
+        if (strlen($short) > 24) {
+            return false;
+        }
+
+        return str_contains($long, $short);
+    }
+
+    /**
+     * @param  array{kode: string, shape: string, pcs: int|float|null, crt: string|null, size: string}  $left
+     * @param  array{kode: string, shape: string, pcs: int|float|null, crt: string|null, size: string}  $right
+     * @return array{kode: string, shape: string, pcs: int|float|null, crt: string|null, size: string}
+     */
+    private function preferMountedDetailRow(array $left, array $right): array
+    {
+        $leftSize = trim((string) ($left['size'] ?? ''));
+        $rightSize = trim((string) ($right['size'] ?? ''));
+        $leftHasSize = $leftSize !== '' && $leftSize !== '—';
+        $rightHasSize = $rightSize !== '' && $rightSize !== '—';
+
+        if ($leftHasSize !== $rightHasSize) {
+            return $leftHasSize ? $left : $right;
+        }
+
+        return strlen((string) ($left['kode'] ?? '')) >= strlen((string) ($right['kode'] ?? ''))
+            ? $left
+            : $right;
+    }
+
+    private function normalizeMountedKode(string $kode): string
+    {
+        $kode = strtolower(trim($kode));
+        $kode = preg_replace('/\s*\([^)]*\)\s*$/', '', $kode) ?? $kode;
+
+        return preg_replace('/\s+/', ' ', $kode) ?? $kode;
     }
 
     /**
@@ -610,6 +704,22 @@ class DiamondMountingStoneSynchronizer
         $crt = trim((string) ($row['crt'] ?? ''));
 
         return $kode.'|'.$pcs.'|'.$crt;
+    }
+
+    /**
+     * @param  array{kode?: string, diamond_code?: string, pcs?: mixed, crt?: mixed}  $row
+     */
+    private function mountedQuantityFingerprint(array $row): string
+    {
+        $pcs = trim((string) ($row['pcs'] ?? ''));
+
+        $crt = $this->formatCrt($row['crt'] ?? null);
+
+        if ($crt === null) {
+            $crt = '';
+        }
+
+        return $pcs.'|'.$crt;
     }
 
     /**

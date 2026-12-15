@@ -18,10 +18,11 @@ import {
     PasangBatuSelectSpkDiamondDialog,
     type PasangBatuSelectedSpkDiamond,
 } from '@/components/pasang-batu/pasang-batu-select-spk-diamond-dialog';
+import { PasangBatuSpkDiamondTagInput } from '@/components/pasang-batu/pasang-batu-spk-diamond-tag-input';
 import {
-    PasangBatuSelectSpkDialog,
-    type PasangBatuSelectedSpk,
-} from '@/components/pasang-batu/pasang-batu-select-spk-dialog';
+    SpkSelectDialog,
+    type SpkSelectedSpk,
+} from '@/components/spk/spk-select-dialog';
 import { importMethod as importPasangBatuSpkDiamond } from '@/routes/pasang-batu/select/spk-diamonds';
 import {
     PasangBatuStoneEditor,
@@ -84,8 +85,6 @@ type PasangBatuFormProps = {
     diamondOptions: PasangBatuDiamondOption[];
     initialValues: PasangBatuFormValues;
     allowMountingId?: number | null;
-    /** Create: SPK produksi hanya dari impor SPK Diamond (tanpa dialog Pilih SPK). */
-    allowManualSpkSelection?: boolean;
 };
 
 function fieldState(error?: string): 'None' | 'Negative' {
@@ -173,7 +172,6 @@ export function PasangBatuForm({
     diamondOptions,
     initialValues,
     allowMountingId = null,
-    allowManualSpkSelection = true,
 }: PasangBatuFormProps) {
     const { data, setData, post, put, processing, errors, transform } =
         useForm<PasangBatuFormValues>(initialValues);
@@ -184,10 +182,12 @@ export function PasangBatuForm({
         string | null
     >(null);
     const hasSelectedSpk = data.spk.spk_id.trim() !== '';
+    const [spkDiamondIsNew, setSpkDiamondIsNew] = useState(
+        initialValues.spk_diamond_id.trim() === '' &&
+            initialValues.spk_diamond_doc_no.trim() !== '',
+    );
     const hasSelectedSpkDiamond = data.spk_diamond_id.trim() !== '';
-    const showSpkChangeActions =
-        allowManualSpkSelection &&
-        (hasSelectedSpk || hasSelectedSpkDiamond);
+    const showSpkChangeActions = hasSelectedSpk || hasSelectedSpkDiamond;
     const showSpkDetails =
         hasSelectedSpk ||
         (hasSelectedSpkDiamond && data.spk.spk_no.trim() !== '');
@@ -197,8 +197,27 @@ export function PasangBatuForm({
         data.weight_finish_goods,
     );
 
-    const handleSelectedSpk = (selected: PasangBatuSelectedSpk) => {
+    const handleSelectedSpk = (selected: SpkSelectedSpk) => {
         const { lastWeight, ...spk } = selected;
+
+        if (hasSelectedSpkDiamond && spk.spk_id !== data.spk.spk_id) {
+            setSpkDiamondImportError(null);
+            setSpkDiamondIsNew(false);
+            setData({
+                ...data,
+                spk,
+                weight_frame: lastWeight?.trim() ?? '',
+                spk_diamond_id: '',
+                spk_diamond_doc_no: '',
+                weight_diamond: '',
+                setting_stones: [],
+                return_stones: [],
+                diamonds: [],
+                mounted_stones: [],
+            });
+
+            return;
+        }
 
         setData({
             ...data,
@@ -211,6 +230,7 @@ export function PasangBatuForm({
         selected: PasangBatuSelectedSpkDiamond,
     ) => {
         setSpkDiamondImportError(null);
+        setSpkDiamondIsNew(false);
         setImportingSpkDiamond(true);
 
         void fetch(
@@ -230,9 +250,9 @@ export function PasangBatuForm({
         )
             .then(async (response) => {
                 if (!response.ok) {
-                    const payload = (await response.json().catch(() => null)) as
-                        | { message?: string }
-                        | null;
+                    const payload = (await response
+                        .json()
+                        .catch(() => null)) as { message?: string } | null;
 
                     throw new Error(
                         payload?.message ??
@@ -356,8 +376,19 @@ export function PasangBatuForm({
             .finally(() => setImportingSpkDiamond(false));
     };
 
+    const unlinkSpkDiamond = () => {
+        setSpkDiamondImportError(null);
+        setSpkDiamondIsNew(false);
+        setData({
+            ...data,
+            spk_diamond_id: '',
+            spk_diamond_doc_no: '',
+        });
+    };
+
     const clearSpkDiamondImport = () => {
         setSpkDiamondImportError(null);
+        setSpkDiamondIsNew(false);
         setData({
             ...data,
             spk_diamond_id: '',
@@ -385,6 +416,11 @@ export function PasangBatuForm({
                 formData.spk_diamond_id.trim() !== ''
                     ? Number(formData.spk_diamond_id)
                     : null,
+            spk_diamond_doc_no:
+                formData.spk_diamond_id.trim() === '' &&
+                formData.spk_diamond_doc_no.trim() !== ''
+                    ? formData.spk_diamond_doc_no.trim()
+                    : null,
             craftsman_id:
                 formData.craftsman_id.trim() !== ''
                     ? formData.craftsman_id
@@ -397,8 +433,7 @@ export function PasangBatuForm({
                 formData.received_craftsman_date.trim() !== ''
                     ? formData.received_craftsman_date
                     : null,
-            notes:
-                formData.notes.trim() !== '' ? formData.notes.trim() : null,
+            notes: formData.notes.trim() !== '' ? formData.notes.trim() : null,
             weight_frame: normalizeWeightForSubmit(formData.weight_frame),
             weight_diamond: normalizeWeightForSubmit(formData.weight_diamond),
             weight_finish_goods: normalizeWeightForSubmit(
@@ -448,9 +483,7 @@ export function PasangBatuForm({
                                         className="spkFioriFormCardBtnGrey"
                                         icon={declineIcon}
                                         disabled={processing}
-                                        onClick={() =>
-                                            router.visit(cancelHref)
-                                        }
+                                        onClick={() => router.visit(cancelHref)}
                                     >
                                         Batal
                                     </Button>
@@ -480,31 +513,60 @@ export function PasangBatuForm({
                                 >
                                     <FormItem
                                         labelContent={
-                                            <Label
-                                                showColon
-                                                required={
-                                                    !allowManualSpkSelection
-                                                }
-                                            >
+                                            <Label showColon>
                                                 No. SPK Diamond
                                             </Label>
                                         }
                                     >
                                         <div className="spkFioriFieldStack">
                                             <div className="spkCreateSelectorRow">
-                                                <div className="spkCreateSelectorValue">
-                                                    {hasSelectedSpkDiamond ? (
-                                                        <strong>
-                                                            {data.spk_diamond_doc_no ||
-                                                                '—'}
-                                                        </strong>
-                                                    ) : (
-                                                        <span>
-                                                            Belum ada SPK
-                                                            Diamond dipilih
-                                                        </span>
-                                                    )}
-                                                </div>
+                                                <PasangBatuSpkDiamondTagInput
+                                                    draft={
+                                                        data.spk_diamond_doc_no
+                                                    }
+                                                    selectedDocNo={
+                                                        data.spk_diamond_doc_no
+                                                    }
+                                                    isSelected={
+                                                        hasSelectedSpkDiamond
+                                                    }
+                                                    isNew={spkDiamondIsNew}
+                                                    disabled={
+                                                        processing ||
+                                                        importingSpkDiamond
+                                                    }
+                                                    invalid={
+                                                        !!errors.spk_diamond_doc_no
+                                                    }
+                                                    allowMountingId={
+                                                        allowMountingId
+                                                    }
+                                                    onDraftChange={(value) =>
+                                                        setData(
+                                                            'spk_diamond_doc_no',
+                                                            value,
+                                                        )
+                                                    }
+                                                    onSelectExisting={(
+                                                        suggestion,
+                                                    ) =>
+                                                        handleSelectedSpkDiamond(
+                                                            {
+                                                                rowId: suggestion.rowId,
+                                                                docNo: suggestion.docNo,
+                                                            },
+                                                        )
+                                                    }
+                                                    onCreateNew={(docNo) => {
+                                                        setData(
+                                                            'spk_diamond_doc_no',
+                                                            docNo,
+                                                        );
+                                                        setSpkDiamondIsNew(
+                                                            true,
+                                                        );
+                                                    }}
+                                                />
                                                 <Button
                                                     design="Emphasized"
                                                     type="Button"
@@ -524,7 +586,8 @@ export function PasangBatuForm({
                                                           ? 'Ganti'
                                                           : 'Pilih'}
                                                 </Button>
-                                                {hasSelectedSpkDiamond ? (
+                                                {hasSelectedSpkDiamond ||
+                                                spkDiamondIsNew ? (
                                                     <Button
                                                         design="Transparent"
                                                         type="Button"
@@ -533,7 +596,7 @@ export function PasangBatuForm({
                                                             importingSpkDiamond
                                                         }
                                                         onClick={
-                                                            clearSpkDiamondImport
+                                                            unlinkSpkDiamond
                                                         }
                                                     >
                                                         Hapus
@@ -543,6 +606,11 @@ export function PasangBatuForm({
                                             {spkDiamondImportError ? (
                                                 <Text className="spkFioriError">
                                                     {spkDiamondImportError}
+                                                </Text>
+                                            ) : null}
+                                            {errors.spk_diamond_doc_no ? (
+                                                <Text className="spkFioriError">
+                                                    {errors.spk_diamond_doc_no}
                                                 </Text>
                                             ) : null}
                                             {'spk_diamond_id' in errors &&
@@ -558,81 +626,13 @@ export function PasangBatuForm({
 
                                     <FormItem
                                         labelContent={
-                                            <Label
-                                                showColon
-                                                required={allowManualSpkSelection}
-                                            >
+                                            <Label showColon required>
                                                 No. SPK
                                             </Label>
                                         }
                                     >
                                         <div className="spkFioriFieldStack">
-                                            {allowManualSpkSelection ? (
-                                                <div className="spkCreateSelectorRow">
-                                                    <div className="spkCreateSelectorValue">
-                                                        {showSpkDetails ? (
-                                                            <>
-                                                                <strong>
-                                                                    {data.spk
-                                                                        .spk_no ||
-                                                                        '—'}
-                                                                </strong>
-                                                                <span>
-                                                                    {selectedSpkItemSummary(
-                                                                        data.spk,
-                                                                    )}
-                                                                </span>
-                                                            </>
-                                                        ) : (
-                                                            <span>
-                                                                Belum ada SPK
-                                                                dipilih
-                                                            </span>
-                                                        )}
-                                                    </div>
-                                                    <Button
-                                                        design="Emphasized"
-                                                        type="Button"
-                                                        disabled={processing}
-                                                        onClick={() =>
-                                                            setSpkDialogOpen(
-                                                                true,
-                                                            )
-                                                        }
-                                                    >
-                                                        {showSpkChangeActions
-                                                            ? 'Ganti'
-                                                            : 'Pilih'}
-                                                    </Button>
-                                                    {showSpkChangeActions ? (
-                                                        <Button
-                                                            design="Transparent"
-                                                            type="Button"
-                                                            disabled={
-                                                                processing
-                                                            }
-                                                            onClick={() => {
-                                                                if (
-                                                                    hasSelectedSpkDiamond
-                                                                ) {
-                                                                    clearSpkDiamondImport();
-
-                                                                    return;
-                                                                }
-
-                                                                setData({
-                                                                    ...data,
-                                                                    spk: emptyPasangBatuSpk(),
-                                                                    weight_frame:
-                                                                        '',
-                                                                });
-                                                            }}
-                                                        >
-                                                            Hapus
-                                                        </Button>
-                                                    ) : null}
-                                                </div>
-                                            ) : (
+                                            <div className="spkCreateSelectorRow">
                                                 <div className="spkCreateSelectorValue">
                                                     {showSpkDetails ? (
                                                         <>
@@ -648,14 +648,50 @@ export function PasangBatuForm({
                                                             </span>
                                                         </>
                                                     ) : (
-                                                        <span className="text-muted-foreground">
-                                                            Terisi otomatis
-                                                            setelah memilih
-                                                            SPK Diamond
+                                                        <span>
+                                                            Belum ada SPK
+                                                            dipilih
                                                         </span>
                                                     )}
                                                 </div>
-                                            )}
+                                                <Button
+                                                    design="Emphasized"
+                                                    type="Button"
+                                                    disabled={processing}
+                                                    onClick={() =>
+                                                        setSpkDialogOpen(true)
+                                                    }
+                                                >
+                                                    {showSpkChangeActions
+                                                        ? 'Ganti'
+                                                        : 'Pilih'}
+                                                </Button>
+                                                {showSpkChangeActions ? (
+                                                    <Button
+                                                        design="Transparent"
+                                                        type="Button"
+                                                        disabled={processing}
+                                                        onClick={() => {
+                                                            if (
+                                                                hasSelectedSpkDiamond
+                                                            ) {
+                                                                clearSpkDiamondImport();
+
+                                                                return;
+                                                            }
+
+                                                            setData({
+                                                                ...data,
+                                                                spk: emptyPasangBatuSpk(),
+                                                                weight_frame:
+                                                                    '',
+                                                            });
+                                                        }}
+                                                    >
+                                                        Hapus
+                                                    </Button>
+                                                ) : null}
+                                            </div>
                                             {'spk_id' in errors &&
                                             errors.spk_id ? (
                                                 <Text className="spkFioriError">
@@ -718,9 +754,7 @@ export function PasangBatuForm({
 
                                             <FormItem
                                                 labelContent={
-                                                    <Label showColon>
-                                                        Qty
-                                                    </Label>
+                                                    <Label showColon>Qty</Label>
                                                 }
                                             >
                                                 <Input
@@ -751,23 +785,28 @@ export function PasangBatuForm({
                                                     setData(
                                                         'process_name',
                                                         e.detail.selectedOption
-                                                            .dataset.value || '',
+                                                            .dataset.value ||
+                                                            '',
                                                     )
                                                 }
                                             >
-                                                {(processOptions ?? []).map((option) => (
-                                                    <Option
-                                                        key={option.value}
-                                                        value={option.value}
-                                                        data-value={option.value}
-                                                        selected={
-                                                            data.process_name ===
-                                                            option.value
-                                                        }
-                                                    >
-                                                        {option.label}
-                                                    </Option>
-                                                ))}
+                                                {(processOptions ?? []).map(
+                                                    (option) => (
+                                                        <Option
+                                                            key={option.value}
+                                                            value={option.value}
+                                                            data-value={
+                                                                option.value
+                                                            }
+                                                            selected={
+                                                                data.process_name ===
+                                                                option.value
+                                                            }
+                                                        >
+                                                            {option.label}
+                                                        </Option>
+                                                    ),
+                                                )}
                                             </Select>
                                             {errors.process_name ? (
                                                 <Text className="spkFioriError">
@@ -862,8 +901,7 @@ export function PasangBatuForm({
                                                 <Option
                                                     value=""
                                                     selected={
-                                                        data.craftsman_id ===
-                                                        ''
+                                                        data.craftsman_id === ''
                                                     }
                                                 >
                                                     —
@@ -900,9 +938,7 @@ export function PasangBatuForm({
                                     >
                                         <div className="spkFioriFieldStack">
                                             <DateTimePicker
-                                                value={
-                                                    data.send_craftsman_date
-                                                }
+                                                value={data.send_craftsman_date}
                                                 valueFormat="yyyy-MM-dd HH:mm"
                                                 displayFormat="dd/MM/yyyy HH:mm"
                                                 valueState={fieldState(
@@ -918,9 +954,7 @@ export function PasangBatuForm({
                                             />
                                             {errors.send_craftsman_date ? (
                                                 <Text className="spkFioriError">
-                                                    {
-                                                        errors.send_craftsman_date
-                                                    }
+                                                    {errors.send_craftsman_date}
                                                 </Text>
                                             ) : null}
                                         </div>
@@ -1020,9 +1054,7 @@ export function PasangBatuForm({
                                             />
                                             {errors.weight_finish_goods ? (
                                                 <Text className="spkFioriError">
-                                                    {
-                                                        errors.weight_finish_goods
-                                                    }
+                                                    {errors.weight_finish_goods}
                                                 </Text>
                                             ) : null}
                                         </div>
@@ -1069,18 +1101,18 @@ export function PasangBatuForm({
                 </div>
             </div>
 
-            {allowManualSpkSelection ? (
-                <PasangBatuSelectSpkDialog
-                    open={spkDialogOpen}
-                    onOpenChange={setSpkDialogOpen}
-                    excludeSpkIds={
-                        data.spk.spk_id
-                            ? [Number(data.spk.spk_id)].filter((id) => id > 0)
-                            : []
-                    }
-                    onSelected={handleSelectedSpk}
-                />
-            ) : null}
+            <SpkSelectDialog
+                open={spkDialogOpen}
+                onOpenChange={setSpkDialogOpen}
+                description="Cari dan pilih satu SPK untuk dokumen Pasang Batu."
+                weightFieldLabel="Berat Rangka"
+                excludeSpkIds={
+                    data.spk.spk_id
+                        ? [Number(data.spk.spk_id)].filter((id) => id > 0)
+                        : []
+                }
+                onSelected={handleSelectedSpk}
+            />
 
             <PasangBatuSelectSpkDiamondDialog
                 open={spkDiamondDialogOpen}

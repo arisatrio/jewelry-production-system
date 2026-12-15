@@ -2,34 +2,17 @@ import acceptIcon from '@ui5/webcomponents-icons/dist/accept.js';
 import declineIcon from '@ui5/webcomponents-icons/dist/decline.js';
 import editIcon from '@ui5/webcomponents-icons/dist/edit.js';
 import paperPlaneIcon from '@ui5/webcomponents-icons/dist/paper-plane.js';
-import { router, Link } from '@inertiajs/react';
+import { router } from '@inertiajs/react';
 import { useMemo, useState, type ReactNode } from 'react';
 import { Button } from '@ui5/webcomponents-react/Button';
 import { Icon } from '@ui5/webcomponents-react/Icon';
-import {
-    PasangBatuStoneTables,
-    type PasangBatuStones,
-} from '@/components/pasang-batu/pasang-batu-stone-tables';
+import type { PasangBatuStones } from '@/components/pasang-batu/pasang-batu-stone-tables';
+import { PasangBatuDetailBatuSection } from '@/components/pasang-batu/pasang-batu-detail-batu-section';
 import type { PasangBatuBatuDetail } from '@/components/pasang-batu/pasang-batu-detail-batu-section';
-import { SpkItemSkuColumn } from '@/components/spk/spk-item-sku-column';
-import { SpkOrderTypeColumn } from '@/components/spk/spk-order-type-column';
 import {
     SpkApprovalTimelinePanel,
     type SpkApprovalTimelineEvent,
 } from '@/components/spk/spk-approval-timeline-panel';
-
-type PasangBatuSpk = {
-    spkId: number | null;
-    spkNo: string | null;
-    spkType: string | null;
-    orderTypeLabel: string | null;
-    skuCode: string | null;
-    typeCode: string | null;
-    productItemName: string | null;
-    itemDescription: string | null;
-    customerName: string | null;
-    satuan: string;
-};
 
 type PasangBatuDetailItem = {
     id: number;
@@ -50,7 +33,6 @@ type PasangBatuDetailItem = {
     shrinkPercent: string | null;
     stones: PasangBatuStones;
     batuDetail: PasangBatuBatuDetail;
-    spk: PasangBatuSpk | null;
 };
 
 type PasangBatuWorkflowStatus = {
@@ -97,6 +79,7 @@ type PasangBatuDetailProps = {
     submitUrl: string;
     managerApproveUrl: string;
     completeUrl: string;
+    spkInformasiAside: ReactNode;
 };
 
 function displayValue(value: string | null | undefined): string {
@@ -113,6 +96,25 @@ function formatShrinkPercentDisplay(value: string): string {
     }
 
     return trimmed.endsWith('%') ? trimmed : `${trimmed}%`;
+}
+
+function formatMountedStonePcs(pcs: number): string {
+    if (pcs <= 0) {
+        return '—';
+    }
+
+    return pcs.toLocaleString('id-ID');
+}
+
+function formatMountedStoneCrt(carat: number): string {
+    if (carat <= 0) {
+        return '—';
+    }
+
+    return carat.toLocaleString('id-ID', {
+        minimumFractionDigits: 3,
+        maximumFractionDigits: 3,
+    });
 }
 
 function formatDateTime(value: string | null): string {
@@ -137,21 +139,6 @@ function formatDateTime(value: string | null): string {
     return timePart ? `${dateLabel} ${timePart.slice(0, 5)}` : dateLabel;
 }
 
-function DetailField({
-    label,
-    children,
-}: {
-    label: string;
-    children: ReactNode;
-}) {
-    return (
-        <div className="spkDetailField">
-            <span className="spkDetailFieldLabel">{label}</span>
-            <div className="spkDetailValue">{children}</div>
-        </div>
-    );
-}
-
 export function PasangBatuDetail({
     diamondMountingItem,
     workflowStatus,
@@ -163,11 +150,12 @@ export function PasangBatuDetail({
     submitUrl,
     managerApproveUrl,
     completeUrl,
+    spkInformasiAside,
 }: PasangBatuDetailProps) {
-    const [mainSection, setMainSection] = useState<'informasi' | 'riwayat'>(
-        'informasi',
-    );
     const [submitting, setSubmitting] = useState(false);
+    const [batuTab, setBatuTab] = useState<
+        'terpasang' | 'kebutuhan' | 'retur'
+    >('terpasang');
     const activeStageIndex = workflowStatus.stageIndex;
     const statusStages = workflowStatus.stages;
 
@@ -184,6 +172,8 @@ export function PasangBatuDetail({
             })),
         [approvalHistory],
     );
+
+    const mountedStoneTotals = diamondMountingItem.batuDetail.mountedTotals;
 
     const submitToManager = () => {
         if (!submitUrl || !approval.canSubmit) {
@@ -365,61 +355,37 @@ export function PasangBatuDetail({
                 </div>
 
                 <div className="spkDetailBody">
-                    <section className="spkMainPanel">
-                        <div
-                            className="spkSectionTabs"
-                            role="tablist"
-                            aria-label="Konten utama Pasang Batu"
-                        >
-                            <button
-                                type="button"
-                                role="tab"
-                                aria-selected={mainSection === 'informasi'}
-                                className={[
-                                    'spkSectionTab',
-                                    mainSection === 'informasi'
-                                        ? 'is-active'
-                                        : '',
-                                ]
-                                    .filter(Boolean)
-                                    .join(' ')}
-                                onClick={() => setMainSection('informasi')}
-                            >
-                                <span className="spkSectionTabLabel">
-                                    Informasi
-                                </span>
-                            </button>
-                            <button
-                                type="button"
-                                role="tab"
-                                aria-selected={mainSection === 'riwayat'}
-                                className={[
-                                    'spkSectionTab',
-                                    mainSection === 'riwayat'
-                                        ? 'is-active'
-                                        : '',
-                                ]
-                                    .filter(Boolean)
-                                    .join(' ')}
-                                onClick={() => setMainSection('riwayat')}
-                            >
-                                <span className="spkSectionTabLabel">
-                                    Riwayat
-                                </span>
-                            </button>
+                    <div className="spkDetailPageLayout">
+                        <div className="spkDetailPageAside">
+                            {spkInformasiAside}
                         </div>
 
-                        {mainSection === 'informasi' ? (
-                            <div
-                                role="tabpanel"
-                                aria-label="Informasi"
-                                className="spkInformasiProduksiBody"
-                            >
-                                <section className="spkShowSection">
-                                    <h3 className="spkShowSectionTitle">
-                                        Informasi Dokumen
-                                    </h3>
-                                    <div className="jewelCadDetailInfoLayout coranDetailInfoLayout">
+                        <section className="spkMainPanel spkMainPanel--detailPage">
+                            <div className="spkInformasiProduksiBody">
+                                <div
+                                    className="spkSectionTabs spkPasangBatuDetailMainTabs"
+                                    role="tablist"
+                                    aria-label="Detail Pasang Batu"
+                                >
+                                    <button
+                                        type="button"
+                                        role="tab"
+                                        aria-selected
+                                        className="spkSectionTab is-active"
+                                    >
+                                        <span className="spkSectionTabLabel">
+                                            Pasang Batu
+                                        </span>
+                                    </button>
+                                </div>
+
+                                <div
+                                    role="tabpanel"
+                                    aria-label="Pasang Batu"
+                                    className="spkPasangBatuDetailMainTabPanel"
+                                >
+                                    <section className="spkShowSection spkPasangBatuDetailDocTabSection">
+                                        <div className="jewelCadDetailInfoLayout coranDetailInfoLayout">
                                         <table className="spkItemMetaTable spkItemMetaTable--sm jewelCadDetailNotesTable">
                                             <tbody>
                                                 <tr>
@@ -494,6 +460,26 @@ export function PasangBatuDetail({
                                                 </tr>
                                                 <tr>
                                                     <th scope="row">
+                                                        Total PCS Batu Terpasang
+                                                    </th>
+                                                    <td>
+                                                        {formatMountedStonePcs(
+                                                            mountedStoneTotals.pcs,
+                                                        )}
+                                                    </td>
+                                                </tr>
+                                                <tr>
+                                                    <th scope="row">
+                                                        Total CRT Batu Terpasang
+                                                    </th>
+                                                    <td>
+                                                        {formatMountedStoneCrt(
+                                                            mountedStoneTotals.carat,
+                                                        )}
+                                                    </td>
+                                                </tr>
+                                                <tr>
+                                                    <th scope="row">
                                                         Total Berat (g)
                                                     </th>
                                                     <td>
@@ -536,96 +522,78 @@ export function PasangBatuDetail({
                                                 </tr>
                                             </tbody>
                                         </table>
-                                    </div>
-                                </section>
-
-                                <section className="spkShowSection spkDetailCard spkDetailCard--co6">
-                                    <h3 className="spkShowSectionTitle">SPK</h3>
-                                    {diamondMountingItem.spk === null ? (
-                                        <p>Belum ada SPK pada dokumen ini.</p>
-                                    ) : (
-                                        <div className="spkDetailGrid">
-                                            <DetailField label="SPK">
-                                                <strong>
-                                                    {displayValue(
-                                                        diamondMountingItem.spk
-                                                            .spkNo,
-                                                    )}
-                                                </strong>
-                                            </DetailField>
-                                            <DetailField label="Tipe Produksi">
-                                                <SpkOrderTypeColumn
-                                                    spkType={
-                                                        diamondMountingItem.spk
-                                                            .spkType
-                                                    }
-                                                    orderTypeLabel={
-                                                        diamondMountingItem.spk
-                                                            .orderTypeLabel
-                                                    }
-                                                />
-                                            </DetailField>
-                                            <DetailField label="SKU">
-                                                <SpkItemSkuColumn
-                                                    typeCode={
-                                                        diamondMountingItem.spk
-                                                            .typeCode
-                                                    }
-                                                    productItemName={
-                                                        diamondMountingItem.spk
-                                                            .productItemName
-                                                    }
-                                                    skuCode={
-                                                        diamondMountingItem.spk
-                                                            .skuCode
-                                                    }
-                                                    itemDescription={
-                                                        diamondMountingItem.spk
-                                                            .itemDescription
-                                                    }
-                                                />
-                                            </DetailField>
-                                            <DetailField label="Customer">
-                                                {displayValue(
-                                                    diamondMountingItem.spk
-                                                        .customerName,
-                                                )}
-                                            </DetailField>
-                                            <DetailField label="Qty">
-                                                {diamondMountingItem.spk.satuan}
-                                            </DetailField>
                                         </div>
-                                    )}
-                                </section>
+                                    </section>
 
-                                <section className="spkShowSection">
-                                    <h3 className="spkShowSectionTitle">
-                                        Detail Batu
-                                    </h3>
-                                    {diamondMountingItem.batuDetail
-                                        .spkDiamond ? (
-                                        <p className="spkPasangBatuDetailBatuDocLink">
-                                            SPK Diamond:{' '}
-                                            <Link
-                                                href={
-                                                    diamondMountingItem
-                                                        .batuDetail.spkDiamond
-                                                        .showUrl
-                                                }
-                                                className="spkProduksiLink"
-                                            >
+                                    <div
+                                        className="spkSectionTabs spkPasangBatuDetailBatuTabs"
+                                        role="tablist"
+                                        aria-label="Detail batu Pasang Batu"
+                                    >
+                                        {(
+                                            [
                                                 {
-                                                    diamondMountingItem
-                                                        .batuDetail.spkDiamond
-                                                        .docNo
+                                                    id: 'terpasang' as const,
+                                                    label: 'Batu Terpasang',
+                                                },
+                                                {
+                                                    id: 'kebutuhan' as const,
+                                                    label: 'Kebutuhan Batu',
+                                                },
+                                                {
+                                                    id: 'retur' as const,
+                                                    label: 'Retur Batu',
+                                                },
+                                            ] as const
+                                        ).map((item) => (
+                                            <button
+                                                key={item.id}
+                                                type="button"
+                                                role="tab"
+                                                aria-selected={
+                                                    batuTab === item.id
                                                 }
-                                            </Link>
-                                        </p>
-                                    ) : null}
-                                    <PasangBatuStoneTables
-                                        stones={diamondMountingItem.stones}
-                                    />
-                                </section>
+                                                className={[
+                                                    'spkSectionTab',
+                                                    batuTab === item.id
+                                                        ? 'is-active'
+                                                        : '',
+                                                ]
+                                                    .filter(Boolean)
+                                                    .join(' ')}
+                                                onClick={() =>
+                                                    setBatuTab(item.id)
+                                                }
+                                            >
+                                                <span className="spkSectionTabLabel">
+                                                    {item.label}
+                                                </span>
+                                            </button>
+                                        ))}
+                                    </div>
+
+                                    <div
+                                        role="tabpanel"
+                                        aria-label={
+                                            batuTab === 'terpasang'
+                                                ? 'Batu Terpasang'
+                                                : batuTab === 'kebutuhan'
+                                                  ? 'Kebutuhan Batu'
+                                                  : 'Retur Batu'
+                                        }
+                                        className="spkPasangBatuDetailBatuTabPanel"
+                                    >
+                                        <PasangBatuDetailBatuSection
+                                            tab={batuTab}
+                                            batuDetail={
+                                                diamondMountingItem.batuDetail
+                                            }
+                                            stones={
+                                                diamondMountingItem.stones
+                                            }
+                                        />
+                                    </div>
+                                </div>
 
                                 {approvalFooter.length > 0 ? (
                                     <div className="spkShowBottom">
@@ -668,15 +636,20 @@ export function PasangBatuDetail({
                                         </footer>
                                     </div>
                                 ) : null}
-                            </div>
-                        ) : null}
 
-                        {mainSection === 'riwayat' ? (
-                            <SpkApprovalTimelinePanel
-                                events={approvalTimeline}
-                            />
-                        ) : null}
-                    </section>
+                                {approvalTimeline.length > 0 ? (
+                                    <section className="spkShowSection">
+                                        <h3 className="spkShowSectionTitle">
+                                            Riwayat
+                                        </h3>
+                                        <SpkApprovalTimelinePanel
+                                            events={approvalTimeline}
+                                        />
+                                    </section>
+                                ) : null}
+                            </div>
+                        </section>
+                    </div>
                 </div>
             </div>
         </div>

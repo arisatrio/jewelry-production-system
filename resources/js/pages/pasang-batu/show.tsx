@@ -1,5 +1,9 @@
 import { Head } from '@inertiajs/react';
 import { PasangBatuDetail } from '@/components/pasang-batu/pasang-batu-detail';
+import {
+    PasangBatuInformasiSpkCard,
+    type PasangBatuInformasiSpkAside,
+} from '@/components/pasang-batu/pasang-batu-informasi-spk-card';
 import type { PasangBatuStones } from '@/components/pasang-batu/pasang-batu-stone-tables';
 import type { PasangBatuBatuDetail } from '@/components/pasang-batu/pasang-batu-detail-batu-section';
 import {
@@ -44,6 +48,7 @@ type PasangBatuApprovalAbilities = {
 };
 
 type PasangBatuShowProps = {
+    spkInformasiAside: PasangBatuInformasiSpkAside | null;
     workflowStatus: PasangBatuWorkflowStatus;
     approvalHistory: ApprovalHistoryEvent[];
     approvalFooter: ApprovalFooterColumn[];
@@ -78,11 +83,15 @@ type PasangBatuShowProps = {
             itemDescription: string | null;
             customerName: string | null;
             satuan: string;
+            plu: string | null;
+            imageUrl: string | null;
+            orderReference: string | null;
         } | null;
     };
 };
 
 export default function PasangBatuShow({
+    spkInformasiAside,
     diamondMountingItem,
     workflowStatus,
     approvalHistory,
@@ -105,6 +114,9 @@ export default function PasangBatuShow({
                 submitUrl={submit.url(diamondMountingItem.id)}
                 managerApproveUrl={managerApprove.url(diamondMountingItem.id)}
                 completeUrl={complete.url(diamondMountingItem.id)}
+                spkInformasiAside={
+                    <PasangBatuInformasiSpkCard aside={spkInformasiAside} />
+                }
             />
         </>
     );

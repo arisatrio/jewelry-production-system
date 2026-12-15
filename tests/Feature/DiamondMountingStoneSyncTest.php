@@ -111,9 +111,9 @@ test('pasang batu store syncs setting and mounted stone details', function () {
         ->assertInertia(fn ($page) => $page
             ->component('pasang-batu/show')
             ->has('diamondMountingItem.stones.setting', 1)
-            ->has('diamondMountingItem.stones.mounted', 2)
+            ->has('diamondMountingItem.stones.mounted', 1)
             ->has('diamondMountingItem.batuDetail')
-            ->has('diamondMountingItem.batuDetail.mounted', 2)
+            ->has('diamondMountingItem.batuDetail.mounted', 1)
             ->where('diamondMountingItem.stones.setting.0.notes', 'Setting test')
             ->where('diamondMountingItem.stones.setting.0.crt', '0.020')
             ->where(

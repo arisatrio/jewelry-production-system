@@ -15,11 +15,15 @@ use App\Support\DiamondMountingSpkEligibility;
 use App\Support\DiamondMountingStoneSynchronizer;
 use App\Support\ProductionOrderTypeLabel;
 use App\Support\SpkApprovalRoles;
+use App\Support\SpkApprovalService;
+use App\Support\SpkDashboardAnalytics;
 use App\Support\SpkDiamondDocumentService;
 use App\Support\SpkDiamondPasangBatuImport;
 use App\Support\SpkDiamondPasangBatuRequestRepository;
 use App\Support\SpkItemImageUrl;
 use App\Support\SpkOrderReference;
+use App\Support\SpkProcessMapper;
+use App\Support\SpkProductionListItemPresentation;
 use App\Support\SpkQtyUnit;
 use DateTimeImmutable;
 use Illuminate\Contracts\Database\Query\Builder;
@@ -378,6 +382,8 @@ class DiamondMountingController extends Controller
                 ...$this->productionSpkInfoColumns(),
                 'gold_color',
                 'last_weight',
+                'last_process',
+                'file_name',
             ]);
 
         if ($search !== '') {
@@ -392,6 +398,8 @@ class DiamondMountingController extends Controller
         }
 
         $productions = $query->get();
+        $lastProcessDates = SpkDashboardAnalytics::lastProcessDatesFor($productions);
+        $processMapper = app(SpkProcessMapper::class);
         $refs = in_array($queue, ['inProgress', 'completed'], true)
             ? $spkEligibility->diamondMountingRefsBySpkIds(
                 $productions->pluck('row_id')->map(fn (mixed $id): int => (int) $id)->all(),
@@ -400,9 +408,13 @@ class DiamondMountingController extends Controller
 
         return response()->json([
             'status' => true,
-            'data' => $productions->map(function (Production $production) use ($refs): array {
+            'data' => $productions->map(function (Production $production) use ($refs, $lastProcessDates, $processMapper): array {
                 $spkId = (int) $production->row_id;
                 $ref = $refs[$spkId] ?? null;
+                $lastProcessBadge = $processMapper->resolveLastProcessBadge(
+                    $spkId,
+                    $production->last_process,
+                );
 
                 return [
                     'rowId' => $spkId,
@@ -420,7 +432,12 @@ class DiamondMountingController extends Controller
                         : '',
                     'qty' => $production->qty ?? 1,
                     'lastWeight' => $this->formatDecimal($production->last_weight),
+                    'prosesTerakhir' => trim((string) ($production->last_process ?? '')),
+                    'prosesTerakhirDate' => $lastProcessDates[$spkId] ?? '',
+                    'prosesTerakhirDisplay' => $lastProcessBadge['label'] ?? null,
+                    'prosesTerakhirCompleted' => $lastProcessBadge['completed'] ?? null,
                     ...$this->productionSpkInfoFields($production),
+                    ...SpkProductionListItemPresentation::forProduction($production),
                 ];
             })->values()->all(),
         ]);
@@ -531,7 +548,12 @@ class DiamondMountingController extends Controller
 
             $spkDiamondImport->syncMountingLink(
                 null,
-                $validated['spk_diamond_id'] ?? null,
+                $spkDiamondImport->resolveIdForSave(
+                    $validated['spk_diamond_id'] ?? null,
+                    $validated['spk_diamond_doc_no'] ?? null,
+                    (int) $validated['spk_id'],
+                    $actor,
+                ),
                 (int) $document->row_id,
                 $actor,
             );
@@ -560,11 +582,37 @@ class DiamondMountingController extends Controller
             'production' => fn ($productionQuery) => $productionQuery
                 ->notDeleted()
                 ->with($this->productionSpkInfoRelations())
-                ->select($this->productionSpkInfoColumns()),
+                ->select([
+                    ...$this->productionSpkInfoColumns(),
+                    'file_name',
+                    'plu',
+                ]),
         ]);
+
+        $spkInformasiAside = null;
+
+        if (filled($pasangBatu->spk_id)) {
+            $productionForAside = Production::query()
+                ->notDeleted()
+                ->with(['item', 'sku', 'categoryPrefix'])
+                ->where('row_id', $pasangBatu->spk_id)
+                ->first();
+
+            if ($productionForAside !== null) {
+                $spkInformasiAside = [
+                    ...app(ProductionController::class)->informasiProduksiAsidePayload($productionForAside),
+                    'approvalFooter' => app(SpkApprovalService::class)->footerColumns(
+                        $productionForAside,
+                        $this->actorName($request),
+                        'd-M-Y H:i:s',
+                    ),
+                ];
+            }
+        }
 
         return Inertia::render('pasang-batu/show', [
             'diamondMountingItem' => $this->toDetailItem($pasangBatu, $stoneSynchronizer, $spkDiamondImport),
+            'spkInformasiAside' => $spkInformasiAside,
             'workflowStatus' => $approvalService->map($pasangBatu),
             'approvalHistory' => $approvalService->history($pasangBatu),
             'approvalFooter' => $approvalService->footerColumns(
@@ -778,7 +826,12 @@ class DiamondMountingController extends Controller
 
             $spkDiamondImport->syncMountingLink(
                 $previousSpkDiamondId,
-                $validated['spk_diamond_id'] ?? null,
+                $spkDiamondImport->resolveIdForSave(
+                    $validated['spk_diamond_id'] ?? null,
+                    $validated['spk_diamond_doc_no'] ?? null,
+                    (int) $validated['spk_id'],
+                    $actor,
+                ),
                 (int) $pasangBatu->row_id,
                 $actor,
             );
@@ -1183,6 +1236,9 @@ class DiamondMountingController extends Controller
                     'spkId' => filled($document->spk_id) ? (int) $document->spk_id : null,
                     'spkNo' => $production?->spk_no,
                     ...$this->productionSpkInfoFields($production),
+                    'plu' => filled($production?->plu) ? (string) $production->plu : null,
+                    'imageUrl' => SpkItemImageUrl::fromFileName($production?->file_name),
+                    'orderReference' => SpkOrderReference::label($production),
                 ],
         ];
     }

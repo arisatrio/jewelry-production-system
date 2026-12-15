@@ -101,7 +101,6 @@ export default function PasangBatuCreate({
                 stoneOptions={stoneOptions}
                 shapeOptions={shapeOptions}
                 diamondOptions={diamondOptions}
-                allowManualSpkSelection={false}
                 initialValues={{
                     process_name: form.processName ?? 'Pasang Batu',
                     craftsman_id:
@@ -127,11 +126,9 @@ export default function PasangBatuCreate({
                               spk_type: form.spk.spkType ?? '',
                               order_type_label: form.spk.orderTypeLabel ?? '',
                               type_code: form.spk.typeCode ?? '',
-                              product_item_name:
-                                  form.spk.productItemName ?? '',
+                              product_item_name: form.spk.productItemName ?? '',
                               sku_code: form.spk.skuCode ?? '',
-                              item_description:
-                                  form.spk.itemDescription ?? '',
+                              item_description: form.spk.itemDescription ?? '',
                               satuan: form.spk.satuan ?? '',
                           }
                         : emptyPasangBatuSpk(),

@@ -2267,6 +2267,21 @@ class ProductionController extends Controller
     }
 
     /**
+     * Data produksi + item untuk kartu aside informasi SPK (halaman proses, tautan publik, dll.).
+     *
+     * @return array{production: array<string, mixed>, item: array<string, mixed>}
+     */
+    public function informasiProduksiAsidePayload(Production $production): array
+    {
+        $production->loadMissing(['item', 'sku', 'categoryPrefix']);
+
+        return [
+            'production' => $this->toDetail($production, app(SpkStatusMapper::class)),
+            'item' => $this->toItemDetail($production),
+        ];
+    }
+
+    /**
      * Tampilkan ringkasan informasi produksi SPK untuk tautan publik (tanpa login).
      */
     public function publicShare(

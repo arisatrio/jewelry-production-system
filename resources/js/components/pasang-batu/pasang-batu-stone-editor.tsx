@@ -1,12 +1,15 @@
 import { Button } from '@ui5/webcomponents-react/Button';
+import { Input } from '@ui5/webcomponents-react/Input';
+import { Option } from '@ui5/webcomponents-react/Option';
+import { Select } from '@ui5/webcomponents-react/Select';
 import { Text } from '@ui5/webcomponents-react/Text';
+import { useState, type ReactNode } from 'react';
+import { pasangBatuStonesFromFormState } from '@/components/pasang-batu/pasang-batu-stone-form-preview';
 import {
     displayCell,
     displayCrt,
     displayStoneWithNotes,
-    StoneBatchTable,
 } from '@/components/pasang-batu/pasang-batu-stone-tables';
-import { pasangBatuStonesFromFormState } from '@/components/pasang-batu/pasang-batu-stone-form-preview';
 
 export type PasangBatuStoneOption = {
     value: string;
@@ -65,12 +68,88 @@ type PasangBatuStoneEditorProps = {
     onMountedChange: (lines: MountedStoneLine[]) => void;
 };
 
+type SettingStoneDraft = {
+    stoneId: string;
+    pcs: string;
+    crt: string;
+    notes: string;
+};
+
+const emptySettingStoneDraft: SettingStoneDraft = {
+    stoneId: '',
+    pcs: '',
+    crt: '',
+    notes: '',
+};
+
 export function newPasangBatuLineKey(prefix: string): string {
     if (typeof crypto !== 'undefined' && 'randomUUID' in crypto) {
         return `${prefix}-${crypto.randomUUID()}`;
     }
 
     return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
+}
+
+function PasangBatuFormStoneTable({
+    title,
+    columns,
+    rows,
+    emptyMessage,
+}: {
+    title: string;
+    columns: string[];
+    rows: ReactNode[][];
+    emptyMessage: string;
+}) {
+    return (
+        <section className="spkShowSection spkBatuPanelSection">
+            <StoneSectionHeader title={title} />
+            <div className="spkStoneTableWrap">
+                <table className="spkStoneTable spkStoneAllocatedFlatTable">
+                    <thead>
+                        <tr>
+                            {columns.map((column) => (
+                                <th key={column} scope="col">
+                                    {column}
+                                </th>
+                            ))}
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {rows.length === 0 ? (
+                            <tr>
+                                <td colSpan={columns.length}>
+                                    <div className="spkStoneEmpty">
+                                        <Text>{emptyMessage}</Text>
+                                    </div>
+                                </td>
+                            </tr>
+                        ) : (
+                            rows.map((cells, index) => (
+                                <tr key={`${title}-${index}`}>
+                                    {cells.map((cell, cellIndex) => (
+                                        <td
+                                            key={`${title}-${index}-${cellIndex}`}
+                                        >
+                                            {cell}
+                                        </td>
+                                    ))}
+                                </tr>
+                            ))
+                        )}
+                    </tbody>
+                </table>
+            </div>
+        </section>
+    );
+}
+
+function StoneSectionHeader({ title }: { title: string }) {
+    return (
+        <h3 className="spkShowSectionTitle spkPasangBatuBatuSubsectionTitle">
+            {title}
+        </h3>
+    );
 }
 
 function resolveStoneLabel(
@@ -112,6 +191,7 @@ function dispositionButtons(
     disposition: PasangBatuMountedDisposition | 'terpasang' | 'return',
     onTerpasang: () => void,
     onReturn: () => void,
+    onRemove: () => void,
 ) {
     return (
         <div className="spkPasangBatuBatchActions spkPasangBatuBatchActions--compact">
@@ -131,6 +211,9 @@ function dispositionButtons(
             >
                 Return
             </Button>
+            <Button design="Transparent" type="Button" onClick={onRemove}>
+                Hapus
+            </Button>
         </div>
     );
 }
@@ -146,10 +229,14 @@ export function PasangBatuStoneEditor({
     errors,
     onSettingChange,
     onReturnChange,
-    onDiamondsChange: _onDiamondsChange,
+    onDiamondsChange,
     onMountedChange,
 }: PasangBatuStoneEditorProps) {
-    void _onDiamondsChange;
+    const [settingDraft, setSettingDraft] = useState<SettingStoneDraft>(
+        emptySettingStoneDraft,
+    );
+    const [diamondDraftId, setDiamondDraftId] = useState('');
+
     const batchPreview = pasangBatuStonesFromFormState({
         settingStones,
         returnStones,
@@ -183,6 +270,10 @@ export function PasangBatuStoneEditor({
             } => row !== null,
         );
 
+    const availableDiamondOptions = diamondOptions.filter(
+        (option) => !diamonds.some((line) => line.diamond_id === option.value),
+    );
+
     const setMicroDisposition = (
         line: SettingStoneLine,
         from: 'terpasang' | 'return',
@@ -205,6 +296,14 @@ export function PasangBatuStoneEditor({
         onSettingChange([...settingStones, line]);
     };
 
+    const removeSettingLine = (line: SettingStoneLine) => {
+        onSettingChange(settingStones.filter((item) => item.key !== line.key));
+    };
+
+    const removeReturnLine = (line: SettingStoneLine) => {
+        onReturnChange(returnStones.filter((item) => item.key !== line.key));
+    };
+
     const setDossierDisposition = (
         mounted: MountedStoneLine,
         disposition: 'terpasang' | 'return',
@@ -220,10 +319,67 @@ export function PasangBatuStoneEditor({
         );
     };
 
-    const hasAnyRows =
-        settingStones.length > 0 ||
-        returnStones.length > 0 ||
-        dossierRows.length > 0;
+    const removeDossierRow = (mounted: MountedStoneLine) => {
+        onDiamondsChange(
+            diamonds.filter((item) => item.batch_key !== mounted.batch_key),
+        );
+        onMountedChange(
+            mountedStones.filter(
+                (item) => item.batch_key !== mounted.batch_key,
+            ),
+        );
+    };
+
+    const addSettingStone = () => {
+        if (settingDraft.stoneId === '') {
+            return;
+        }
+
+        onSettingChange([
+            ...settingStones,
+            {
+                key: newPasangBatuLineKey('setting'),
+                stone_id: settingDraft.stoneId,
+                pcs: settingDraft.pcs.trim(),
+                crt: settingDraft.crt.trim(),
+                notes: settingDraft.notes.trim(),
+            },
+        ]);
+        setSettingDraft(emptySettingStoneDraft);
+    };
+
+    const addDiamond = () => {
+        const option = resolveDiamondMeta(diamondOptions, diamondDraftId);
+
+        if (option === null) {
+            return;
+        }
+
+        const batchKey = newPasangBatuLineKey('batch');
+
+        onDiamondsChange([
+            ...diamonds,
+            {
+                key: newPasangBatuLineKey('diamond'),
+                batch_key: batchKey,
+                diamond_id: option.value,
+            },
+        ]);
+        onMountedChange([
+            ...mountedStones,
+            {
+                key: newPasangBatuLineKey('mounted'),
+                batch_key: batchKey,
+                diamond_code: option.code ?? option.label,
+                shape_id: '',
+                pcs: '1',
+                crt: option.crt ?? '',
+                size: '',
+                disposition: 'terpasang',
+            },
+        ]);
+        setDiamondDraftId('');
+    };
 
     const settingRows = settingStones.map((line) => [
         microStoneDisplay(line, stoneOptions),
@@ -233,6 +389,7 @@ export function PasangBatuStoneEditor({
             'terpasang',
             () => setMicroDisposition(line, 'terpasang', 'terpasang'),
             () => setMicroDisposition(line, 'terpasang', 'return'),
+            () => removeSettingLine(line),
         ),
     ]);
 
@@ -244,18 +401,21 @@ export function PasangBatuStoneEditor({
             'return',
             () => setMicroDisposition(line, 'return', 'terpasang'),
             () => setMicroDisposition(line, 'return', 'return'),
+            () => removeReturnLine(line),
         ),
     ]);
 
-    const diamondRows = dossierRows.map(({ diamond, mounted }) => {
+    const dossierCombinedRows = dossierRows.map(({ diamond, mounted }) => {
         const meta = resolveDiamondMeta(diamondOptions, diamond.diamond_id);
 
         return [
             displayCell(meta?.code ?? meta?.label),
+            displayCell(meta?.certificate),
             displayCell(meta?.label),
             displayCell(meta?.shape),
-            displayCell(meta?.certificate),
             displayCrt(meta?.crt ?? mounted.crt),
+            displayCell(mounted.pcs),
+            displayCell(mounted.size),
             dispositionButtons(
                 mounted.disposition === 'return'
                     ? 'return'
@@ -264,73 +424,150 @@ export function PasangBatuStoneEditor({
                       : 'pending',
                 () => setDossierDisposition(mounted, 'terpasang'),
                 () => setDossierDisposition(mounted, 'return'),
+                () => removeDossierRow(mounted),
             ),
         ];
     });
 
-    const mountedRows = batchPreview.mounted.map((row) => [
-        displayCell(row.kode),
-        displayCell(row.shape),
-        displayCell(row.pcs),
-        displayCrt(row.crt),
-        displayCell(row.size),
-    ]);
-
     return (
         <section className="spkShowSection spkBatuPanelSection spkPasangBatuBatchSection">
             <p className="spkPasangBatuBatchNote">
-                Tandai <strong>Terpasang</strong> pada baris dossier agar masuk
-                panel Batu terpasang (sama seperti tampilan detail SPK).
+                Baris dossier berstatus <strong>Terpasang</strong> masuk ringkasan
+                dan tampilan detail dokumen.
             </p>
 
-            {!hasAnyRows ? (
-                <div className="spkStoneEmpty spkPasangBatuBatchEmpty">
-                    <Text>
-                        Tidak ada batu. Pilih SPK Diamond untuk mengisi daftar.
-                    </Text>
+            <div className="spkPasangBatuAddSection">
+                <div className="spkPasangBatuAddRow">
+                    <Select
+                        accessibleName="Batu setting"
+                        onChange={(event) =>
+                            setSettingDraft({
+                                ...settingDraft,
+                                stoneId:
+                                    event.detail.selectedOption.value ?? '',
+                            })
+                        }
+                    >
+                        <Option value="" selected={settingDraft.stoneId === ''}>
+                            Pilih batu
+                        </Option>
+                        {stoneOptions.map((option) => (
+                            <Option
+                                key={option.value}
+                                value={option.value}
+                                selected={settingDraft.stoneId === option.value}
+                            >
+                                {option.label}
+                            </Option>
+                        ))}
+                    </Select>
+                    <Input
+                        type="Number"
+                        accessibleName="Pcs batu setting"
+                        placeholder="Pcs"
+                        value={settingDraft.pcs}
+                        onInput={(event) =>
+                            setSettingDraft({
+                                ...settingDraft,
+                                pcs: event.target.value ?? '',
+                            })
+                        }
+                    />
+                    <Input
+                        type="Number"
+                        accessibleName="Crt batu setting"
+                        placeholder="Crt"
+                        value={settingDraft.crt}
+                        onInput={(event) =>
+                            setSettingDraft({
+                                ...settingDraft,
+                                crt: event.target.value ?? '',
+                            })
+                        }
+                    />
+                    <Input
+                        accessibleName="Catatan batu setting"
+                        placeholder="Catatan"
+                        value={settingDraft.notes}
+                        onInput={(event) =>
+                            setSettingDraft({
+                                ...settingDraft,
+                                notes: event.target.value ?? '',
+                            })
+                        }
+                    />
+                    <Button
+                        design="Emphasized"
+                        type="Button"
+                        disabled={settingDraft.stoneId === ''}
+                        onClick={addSettingStone}
+                    >
+                        Tambah batu
+                    </Button>
                 </div>
-            ) : (
-                <div className="spkProcessInfoItem is-coran-materials">
-                    <div className="spkCoranDetailLabel">
-                        Detail Batch Pasang Batu
-                    </div>
-                    <div className="spkStoneBatchGrid">
-                        <StoneBatchTable
-                            title="Setting Batu"
-                            columns={['Batu', 'Pcs', 'Crt', 'Aksi']}
-                            rows={settingRows}
-                        />
-                        <StoneBatchTable
-                            title="Retur Batu"
-                            columns={['Batu', 'Pcs', 'Crt', 'Aksi']}
-                            rows={returnRows}
-                        />
-                        <StoneBatchTable
-                            title="Diamond"
-                            columns={[
-                                'Kode',
-                                'Diamond',
-                                'Bentuk',
-                                'Sertifikat',
-                                'Crt',
-                                'Aksi',
-                            ]}
-                            rows={diamondRows}
-                        />
-                        <StoneBatchTable
-                            title="Batu terpasang"
-                            columns={[
-                                'Kode Diamond',
-                                'Shape',
-                                'Pcs',
-                                'Crt',
-                                'Size',
-                            ]}
-                            rows={mountedRows}
-                        />
-                    </div>
+
+                <div className="spkPasangBatuAddRow">
+                    <Select
+                        accessibleName="Batu terpasang"
+                        onChange={(event) =>
+                            setDiamondDraftId(
+                                event.detail.selectedOption.value ?? '',
+                            )
+                        }
+                    >
+                        <Option value="" selected={diamondDraftId === ''}>
+                            Pilih batu terpasang
+                        </Option>
+                        {availableDiamondOptions.map((option) => (
+                            <Option
+                                key={option.value}
+                                value={option.value}
+                                selected={diamondDraftId === option.value}
+                            >
+                                {option.label}
+                            </Option>
+                        ))}
+                    </Select>
+                    <Button
+                        design="Emphasized"
+                        type="Button"
+                        disabled={diamondDraftId === ''}
+                        onClick={addDiamond}
+                    >
+                        Tambah batu terpasang
+                    </Button>
                 </div>
-            )}
+            </div>
+
+            <div className="spkPasangBatuDetailBatuStack">
+                <PasangBatuFormStoneTable
+                    title="Setting batu"
+                    columns={['Batu', 'Pcs', 'Crt', 'Aksi']}
+                    rows={settingRows}
+                    emptyMessage="Belum ada batu setting."
+                />
+                <PasangBatuFormStoneTable
+                    title="Retur batu"
+                    columns={['Batu', 'Pcs', 'Crt', 'Aksi']}
+                    rows={returnRows}
+                    emptyMessage="Belum ada batu retur."
+                />
+                <PasangBatuFormStoneTable
+                    title="Batu Terpasang"
+                    columns={[
+                        'Kode',
+                        'Sertifikat',
+                        'Tipe',
+                        'Bentuk',
+                        'Crt',
+                        'Pcs',
+                        'Ukuran',
+                        'Aksi',
+                    ]}
+                    rows={dossierCombinedRows}
+                    emptyMessage="Belum ada batu terpasang."
+                />
+            </div>
 
             {errors.setting_stones ||
             errors.return_stones ||

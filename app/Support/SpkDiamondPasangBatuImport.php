@@ -226,6 +226,59 @@ class SpkDiamondPasangBatuImport
         }
     }
 
+    public function findByDocNo(string $docNo): ?SpkDiamond
+    {
+        $docNo = trim($docNo);
+
+        if ($docNo === '' || ! $this->documents->tableAvailable()) {
+            return null;
+        }
+
+        return SpkDiamond::query()
+            ->where('is_deleted', 0)
+            ->where('doc_no', $docNo)
+            ->orderByDesc('row_id')
+            ->first();
+    }
+
+    /**
+     * Menentukan dokumen SPK Diamond yang ditautkan: pilihan eksplisit, nomor yang sudah ada,
+     * atau dokumen referensi baru jika nomor yang diketik belum terdaftar.
+     */
+    public function resolveIdForSave(
+        ?int $spkDiamondId,
+        ?string $docNo,
+        int $spkRowId,
+        string $actor,
+    ): ?int {
+        if ($spkDiamondId !== null && $spkDiamondId > 0) {
+            return $spkDiamondId;
+        }
+
+        $docNo = trim((string) $docNo);
+
+        if ($docNo === '') {
+            return null;
+        }
+
+        $existing = $this->findByDocNo($docNo);
+
+        if ($existing !== null) {
+            return (int) $existing->row_id;
+        }
+
+        $production = Production::query()
+            ->notDeleted()
+            ->where('row_id', $spkRowId)
+            ->first();
+
+        if ($production === null) {
+            throw new HttpException(422, 'SPK produksi tidak ditemukan.');
+        }
+
+        return (int) $this->documents->storeReferenceOnly($production, $docNo, $actor)->row_id;
+    }
+
     public function syncMountingLink(
         ?int $previousSpkDiamondId,
         ?int $newSpkDiamondId,

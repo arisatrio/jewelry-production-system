@@ -19,6 +19,31 @@ test('pasang batu create page is accessible', function () {
         );
 });
 
+test('pasang batu spk selector returns standard spk table item fields', function () {
+    $production = Production::factory()->create([
+        'spk_no' => '2026/PRD/DMTSEL'.Str::upper(Str::random(3)),
+        'last_process' => 'Poles Rangka',
+        'is_inprocess' => 1,
+    ]);
+
+    $this->getJson(route('pasang-batu.select.spks', ['search' => $production->spk_no]))
+        ->assertOk()
+        ->assertJsonPath('data.0.rowId', (int) $production->row_id)
+        ->assertJsonStructure([
+            'data' => [[
+                'spkImageUrl',
+                'typeSkuLabel',
+                'itemDescription',
+                'skuAssigned',
+                'lastWeight',
+                'prosesTerakhir',
+                'prosesTerakhirDate',
+                'prosesTerakhirDisplay',
+                'prosesTerakhirCompleted',
+            ]],
+        ]);
+});
+
 test('pasang batu store creates document with spk and marks process started', function () {
     $production = Production::factory()->create([
         'spk_no' => '2026/PRD/DMTSTR'.Str::upper(Str::random(3)),
@@ -166,6 +191,13 @@ test('pasang batu show and index calculate shrink when legacy document has no st
             ->where('diamondMountingItem.totalWeight', '20.66')
             ->where('diamondMountingItem.shrink', '0.20')
             ->where('diamondMountingItem.shrinkPercent', '0.97%')
+            ->where('diamondMountingItem.spk.spkNo', $production->spk_no)
+            ->has('diamondMountingItem.spk.imageUrl')
+            ->has('diamondMountingItem.spk.plu')
+            ->has('diamondMountingItem.spk.orderReference')
+            ->where('spkInformasiAside.production.produksiNo', $production->spk_no)
+            ->has('spkInformasiAside.item.imageUrl')
+            ->has('spkInformasiAside.approvalFooter')
         );
 
     $this->get(route('pasang-batu.index', ['search' => $document->doc_no]))
