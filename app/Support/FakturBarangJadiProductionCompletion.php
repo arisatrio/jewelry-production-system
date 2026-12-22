@@ -14,6 +14,22 @@ use Illuminate\Support\Str;
 
 class FakturBarangJadiProductionCompletion
 {
+    /** @var array<string, bool> */
+    private array $tableAvailability = [];
+
+    /** @var array<string, bool> */
+    private array $columnAvailability = [];
+
+    private function hasTable(string $table): bool
+    {
+        return $this->tableAvailability[$table] ??= Schema::connection('third')->hasTable($table);
+    }
+
+    private function hasColumn(string $table, string $column): bool
+    {
+        return $this->columnAvailability["{$table}.{$column}"] ??= Schema::connection('third')->hasColumn($table, $column);
+    }
+
     /**
      * @param  Collection<int, Production>  $productions
      */
@@ -169,13 +185,13 @@ class FakturBarangJadiProductionCompletion
         string $actor,
         Carbon $now,
     ): void {
-        if (! Schema::connection('third')->hasTable($detailTable)) {
+        if (! $this->hasTable($detailTable)) {
             return;
         }
 
         $detailQuery = DB::connection('third')->table($detailTable)->where('spk_id', $spkId);
 
-        if (Schema::connection('third')->hasColumn($detailTable, 'is_deleted')) {
+        if ($this->hasColumn($detailTable, 'is_deleted')) {
             $detailQuery->where(function ($builder): void {
                 $builder->whereNull('is_deleted')
                     ->orWhere('is_deleted', 0);
@@ -183,10 +199,10 @@ class FakturBarangJadiProductionCompletion
         }
 
         $detail = $detailQuery->orderByDesc(
-            Schema::connection('third')->hasColumn($detailTable, 'line_id') ? 'line_id' : 'row_id',
+            $this->hasColumn($detailTable, 'line_id') ? 'line_id' : 'row_id',
         )->first();
 
-        if ($detail !== null && Schema::connection('third')->hasTable($parentTable)) {
+        if ($detail !== null && $this->hasTable($parentTable)) {
             $parentId = (int) ($detail->row_id ?? 0);
 
             if ($parentId > 0) {
@@ -196,7 +212,7 @@ class FakturBarangJadiProductionCompletion
             }
         }
 
-        if (! Schema::connection('third')->hasTable($parentTable)) {
+        if (! $this->hasTable($parentTable)) {
             return;
         }
 
@@ -217,23 +233,23 @@ class FakturBarangJadiProductionCompletion
             'spk_id' => $spkId,
         ];
 
-        if (Schema::connection('third')->hasColumn($detailTable, 'is_deleted')) {
+        if ($this->hasColumn($detailTable, 'is_deleted')) {
             $detailPayload['is_deleted'] = 0;
         }
 
-        if (Schema::connection('third')->hasColumn($detailTable, 'is_from_new_system')) {
+        if ($this->hasColumn($detailTable, 'is_from_new_system')) {
             $detailPayload['is_from_new_system'] = 0;
         }
 
-        if (Schema::connection('third')->hasColumn($detailTable, 'created_date')) {
+        if ($this->hasColumn($detailTable, 'created_date')) {
             $detailPayload['created_date'] = $now;
         }
 
-        if (Schema::connection('third')->hasColumn($detailTable, 'created_by')) {
+        if ($this->hasColumn($detailTable, 'created_by')) {
             $detailPayload['created_by'] = $actor;
         }
 
-        if ($detailTable === 'coranspk' && Schema::connection('third')->hasColumn($detailTable, 'status')) {
+        if ($detailTable === 'coranspk' && $this->hasColumn($detailTable, 'status')) {
             $detailPayload['status'] = 'OK';
         }
 
@@ -265,11 +281,11 @@ class FakturBarangJadiProductionCompletion
 
         $payload = ['status' => $targetStatus];
 
-        if (Schema::connection('third')->hasColumn($parentTable, 'modified_date')) {
+        if ($this->hasColumn($parentTable, 'modified_date')) {
             $payload['modified_date'] = $now;
         }
 
-        if (Schema::connection('third')->hasColumn($parentTable, 'modified_by')) {
+        if ($this->hasColumn($parentTable, 'modified_by')) {
             $payload['modified_by'] = $actor;
         }
 
@@ -288,27 +304,27 @@ class FakturBarangJadiProductionCompletion
             'status' => $status,
         ];
 
-        if (Schema::connection('third')->hasColumn($parentTable, 'trans_date')) {
+        if ($this->hasColumn($parentTable, 'trans_date')) {
             $payload['trans_date'] = $now->toDateString();
         }
 
-        if (Schema::connection('third')->hasColumn($parentTable, 'operator')) {
+        if ($this->hasColumn($parentTable, 'operator')) {
             $payload['operator'] = $actor;
         }
 
-        if (Schema::connection('third')->hasColumn($parentTable, 'is_from_new_system')) {
+        if ($this->hasColumn($parentTable, 'is_from_new_system')) {
             $payload['is_from_new_system'] = 0;
         }
 
-        if (Schema::connection('third')->hasColumn($parentTable, 'is_deleted')) {
+        if ($this->hasColumn($parentTable, 'is_deleted')) {
             $payload['is_deleted'] = 0;
         }
 
-        if (Schema::connection('third')->hasColumn($parentTable, 'created_date')) {
+        if ($this->hasColumn($parentTable, 'created_date')) {
             $payload['created_date'] = $now;
         }
 
-        if (Schema::connection('third')->hasColumn($parentTable, 'created_by')) {
+        if ($this->hasColumn($parentTable, 'created_by')) {
             $payload['created_by'] = $actor;
         }
 
@@ -349,13 +365,13 @@ class FakturBarangJadiProductionCompletion
 
     private function hasActiveProcessRow(string $table, int $spkId): bool
     {
-        if (! Schema::connection('third')->hasTable($table)) {
+        if (! $this->hasTable($table)) {
             return false;
         }
 
         $query = DB::connection('third')->table($table)->where('spk_id', $spkId);
 
-        if (Schema::connection('third')->hasColumn($table, 'is_deleted')) {
+        if ($this->hasColumn($table, 'is_deleted')) {
             $query->where(function ($builder): void {
                 $builder->whereNull('is_deleted')
                     ->orWhere('is_deleted', 0);
@@ -377,13 +393,13 @@ class FakturBarangJadiProductionCompletion
         string $actor,
         Carbon $now,
     ): void {
-        if (! Schema::connection('third')->hasTable($table)) {
+        if (! $this->hasTable($table)) {
             return;
         }
 
         $query = DB::connection('third')->table($table)->where('spk_id', $spkId);
 
-        if (Schema::connection('third')->hasColumn($table, 'is_deleted')) {
+        if ($this->hasColumn($table, 'is_deleted')) {
             $query->where(function ($builder): void {
                 $builder->whereNull('is_deleted')
                     ->orWhere('is_deleted', 0);
@@ -393,7 +409,7 @@ class FakturBarangJadiProductionCompletion
         $existing = $query->orderByDesc('row_id')->first();
 
         if ($existing !== null) {
-            if (Schema::connection('third')->hasColumn($table, 'status')) {
+            if ($this->hasColumn($table, 'status')) {
                 $currentStatus = strtoupper(trim((string) ($existing->status ?? '')));
 
                 if (in_array($currentStatus, $doneStatuses, true)) {
@@ -404,11 +420,11 @@ class FakturBarangJadiProductionCompletion
                     'status' => (string) ($defaults['status'] ?? $doneStatuses[0]),
                 ];
 
-                if (Schema::connection('third')->hasColumn($table, 'modified_date')) {
+                if ($this->hasColumn($table, 'modified_date')) {
                     $payload['modified_date'] = $now;
                 }
 
-                if (Schema::connection('third')->hasColumn($table, 'modified_by')) {
+                if ($this->hasColumn($table, 'modified_by')) {
                     $payload['modified_by'] = $actor;
                 }
 
@@ -442,7 +458,7 @@ class FakturBarangJadiProductionCompletion
     {
         return array_filter(
             $payload,
-            fn (mixed $value, string $column): bool => Schema::connection('third')->hasColumn($table, $column),
+            fn (mixed $value, string $column): bool => $this->hasColumn($table, $column),
             ARRAY_FILTER_USE_BOTH,
         );
     }
@@ -457,15 +473,15 @@ class FakturBarangJadiProductionCompletion
             'last_process' => $lastProcess,
         ];
 
-        if (Schema::connection('third')->hasColumn('spk', 'is_inprocess')) {
+        if ($this->hasColumn('spk', 'is_inprocess')) {
             $payload['is_inprocess'] = 0;
         }
 
-        if (Schema::connection('third')->hasColumn('spk', 'modified_date')) {
+        if ($this->hasColumn('spk', 'modified_date')) {
             $payload['modified_date'] = $now;
         }
 
-        if (Schema::connection('third')->hasColumn('spk', 'modified_by')) {
+        if ($this->hasColumn('spk', 'modified_by')) {
             $payload['modified_by'] = $actor;
         }
 

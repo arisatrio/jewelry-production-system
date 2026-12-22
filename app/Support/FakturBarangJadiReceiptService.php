@@ -12,9 +12,26 @@ use Illuminate\Validation\ValidationException;
 
 class FakturBarangJadiReceiptService
 {
+    private ?bool $tableAvailable = null;
+
+    /** @var array<string, bool> */
+    private array $columnAvailability = [];
+
+    private ?FakturBarangJadiProductionCompletion $productionCompletion = null;
+
     public function tableAvailable(): bool
     {
-        return Schema::connection('third')->hasTable('serah_terima_faktur_barang_jadi');
+        return $this->tableAvailable ??= Schema::connection('third')->hasTable('serah_terima_faktur_barang_jadi');
+    }
+
+    private function hasThirdColumn(string $table, string $column): bool
+    {
+        return $this->columnAvailability["{$table}.{$column}"] ??= Schema::connection('third')->hasColumn($table, $column);
+    }
+
+    private function productionCompletion(): FakturBarangJadiProductionCompletion
+    {
+        return $this->productionCompletion ??= app(FakturBarangJadiProductionCompletion::class);
     }
 
     public function openReceiptCount(): int
@@ -172,6 +189,38 @@ class FakturBarangJadiReceiptService
     }
 
     /**
+     * Tanggal (Y-m-d) faktur terbaru yang memuat tiap SPK.
+     *
+     * @param  list<int>  $rowIds
+     * @return array<int, string>
+     */
+    public function latestFakturDatesBySpkRowIds(array $rowIds): array
+    {
+        if (! $this->tableAvailable() || $rowIds === []) {
+            return [];
+        }
+
+        /** @var array<int, true> $wanted */
+        $wanted = array_fill_keys(array_map(intval(...), $rowIds), true);
+        $dates = [];
+
+        SerahTerimaFakturBarangJadi::query()
+            ->orderByDesc('id')
+            ->get(['id', 'tanggal', 'spk_row_ids'])
+            ->each(function (SerahTerimaFakturBarangJadi $receipt) use (&$dates, $wanted): void {
+                foreach ($receipt->spk_row_ids ?? [] as $rowId) {
+                    $rowId = (int) $rowId;
+
+                    if (isset($wanted[$rowId]) && ! isset($dates[$rowId]) && $receipt->tanggal !== null) {
+                        $dates[$rowId] = $receipt->tanggal->toDateString();
+                    }
+                }
+            });
+
+        return $dates;
+    }
+
+    /**
      * @param  Collection<int, Production>  $productions
      */
     public function assertEligibleForReceipt(
@@ -180,7 +229,7 @@ class FakturBarangJadiReceiptService
         string $actor = 'system',
         ?int $exceptReceiptId = null,
     ): void {
-        app(FakturBarangJadiProductionCompletion::class)
+        $this->productionCompletion()
             ->completeForFakturIfNeeded($productions, $actor);
 
         $blockedIds = $this->spkRowIdsOnOpenReceipts($exceptReceiptId);
@@ -206,7 +255,7 @@ class FakturBarangJadiReceiptService
             }
 
             if (
-                Schema::connection('third')->hasColumn('spk', 'foto_brj')
+                $this->hasThirdColumn('spk', 'foto_brj')
                 && blank($production->foto_brj)
             ) {
                 throw ValidationException::withMessages([
@@ -238,7 +287,7 @@ class FakturBarangJadiReceiptService
     ): void {
         $to = trim((string) $toLocation);
 
-        if ($to === '' || ! Schema::connection('third')->hasColumn('spk', 'location')) {
+        if ($to === '' || ! $this->hasThirdColumn('spk', 'location')) {
             return;
         }
 
@@ -249,11 +298,11 @@ class FakturBarangJadiReceiptService
                 'location' => $to,
             ];
 
-            if (Schema::connection('third')->hasColumn('spk', 'modified_date')) {
+            if ($this->hasThirdColumn('spk', 'modified_date')) {
                 $payload['modified_date'] = $now;
             }
 
-            if (Schema::connection('third')->hasColumn('spk', 'modified_by')) {
+            if ($this->hasThirdColumn('spk', 'modified_by')) {
                 $payload['modified_by'] = $actor;
             }
 
@@ -262,6 +311,7 @@ class FakturBarangJadiReceiptService
     }
 
     /**
+     * @param  list<string>  $additionalPlus  Semua PLU pada import jika satu SPK muncul lebih dari sekali.
      * @return array{
      *     spkRowId: int,
      *     spkNo: string,
@@ -269,14 +319,15 @@ class FakturBarangJadiReceiptService
      *     status: string,
      *     item: string,
      *     plu: string|null,
-     *     location: string
+     *     location: string,
+     *     plus?: list<string>
      * }
      */
-    public function receiptItem(Production $production): array
+    public function receiptItem(Production $production, array $additionalPlus = []): array
     {
         $kind = SpkDashboardAnalytics::completedProductionKind((int) $production->row_id);
 
-        return [
+        $item = [
             'spkRowId' => (int) $production->row_id,
             'spkNo' => filled($production->spk_no) ? (string) $production->spk_no : '-',
             'type' => filled($production->spk_type) ? (string) $production->spk_type : '-',
@@ -289,6 +340,12 @@ class FakturBarangJadiReceiptService
                 ? trim((string) $production->location)
                 : Production::DEFAULT_LOCATION,
         ];
+
+        if (count($additionalPlus) > 1) {
+            $item['plus'] = array_values($additionalPlus);
+        }
+
+        return $item;
     }
 
     public function applyCompletedScope(Builder $query): void
@@ -309,6 +366,7 @@ class FakturBarangJadiReceiptService
      *     productions: Collection<int, Production>,
      *     plu_by_row_id?: array<int, string>,
      *     last_weight_by_row_id?: array<int, string>,
+     *     import_rows_by_row_id?: array<int, list<array{plu: string|null, last_weight: string|null}>>,
      * }  $group
      */
     public function createReceiptFromImport(
@@ -318,7 +376,7 @@ class FakturBarangJadiReceiptService
     ): SerahTerimaFakturBarangJadi {
         $receiptDate = Carbon::createFromFormat('Y-m-d', $group['tanggal'])->startOfDay();
 
-        app(FakturBarangJadiProductionCompletion::class)
+        $this->productionCompletion()
             ->completeForFakturIfNeeded($group['productions'], $actor);
 
         /** @var array<int, string> $pluByRowId */
@@ -333,10 +391,15 @@ class FakturBarangJadiReceiptService
         $this->relocateProductionsTo($group['productions'], $group['untuk'], $actor);
         $group['productions']->each->refresh();
 
-        app(InventorySpkSync::class)->syncSpkNumbers($group['productions'], $actor);
+        $plusByRowId = $this->importPlusByRowId($group['import_rows_by_row_id'] ?? []);
+
+        app(InventorySpkSync::class)->syncSpkNumbers($group['productions'], $actor, $plusByRowId);
 
         $items = $group['productions']
-            ->map(fn (Production $production): array => $this->receiptItem($production))
+            ->map(fn (Production $production): array => $this->receiptItem(
+                $production,
+                $plusByRowId[(int) $production->row_id] ?? [],
+            ))
             ->all();
 
         $docNo = filled($group['doc_no'])
@@ -373,6 +436,33 @@ class FakturBarangJadiReceiptService
     }
 
     /**
+     * @param  array<int, list<array{plu: string|null, last_weight: string|null}>>  $importRowsByRowId
+     * @return array<int, list<string>>
+     */
+    private function importPlusByRowId(array $importRowsByRowId): array
+    {
+        $plusByRowId = [];
+
+        foreach ($importRowsByRowId as $rowId => $rows) {
+            $plus = [];
+
+            foreach ($rows as $row) {
+                $plu = trim((string) ($row['plu'] ?? ''));
+
+                if ($plu !== '' && ! in_array($plu, $plus, true)) {
+                    $plus[] = $plu;
+                }
+            }
+
+            if ($plus !== []) {
+                $plusByRowId[(int) $rowId] = $plus;
+            }
+        }
+
+        return $plusByRowId;
+    }
+
+    /**
      * @param  Collection<int, Production>  $productions
      * @param  array<int, string>  $pluByRowId
      */
@@ -381,7 +471,7 @@ class FakturBarangJadiReceiptService
         array $pluByRowId,
         string $actor,
     ): void {
-        if ($pluByRowId === [] || ! Schema::connection('third')->hasColumn('spk', 'plu')) {
+        if ($pluByRowId === [] || ! $this->hasThirdColumn('spk', 'plu')) {
             return;
         }
 
@@ -399,11 +489,11 @@ class FakturBarangJadiReceiptService
                 'plu' => trim((string) $plu),
             ];
 
-            if (Schema::connection('third')->hasColumn('spk', 'modified_date')) {
+            if ($this->hasThirdColumn('spk', 'modified_date')) {
                 $payload['modified_date'] = $now;
             }
 
-            if (Schema::connection('third')->hasColumn('spk', 'modified_by')) {
+            if ($this->hasThirdColumn('spk', 'modified_by')) {
                 $payload['modified_by'] = $actor;
             }
 
@@ -421,7 +511,7 @@ class FakturBarangJadiReceiptService
         array $lastWeightByRowId,
         string $actor,
     ): void {
-        if ($lastWeightByRowId === [] || ! Schema::connection('third')->hasColumn('spk', 'last_weight')) {
+        if ($lastWeightByRowId === [] || ! $this->hasThirdColumn('spk', 'last_weight')) {
             return;
         }
 
@@ -439,11 +529,11 @@ class FakturBarangJadiReceiptService
                 'last_weight' => number_format((float) $lastWeight, 2, '.', ''),
             ];
 
-            if (Schema::connection('third')->hasColumn('spk', 'modified_date')) {
+            if ($this->hasThirdColumn('spk', 'modified_date')) {
                 $payload['modified_date'] = $now;
             }
 
-            if (Schema::connection('third')->hasColumn('spk', 'modified_by')) {
+            if ($this->hasThirdColumn('spk', 'modified_by')) {
                 $payload['modified_by'] = $actor;
             }
 
@@ -560,7 +650,11 @@ class FakturBarangJadiReceiptService
 
         $productions = collect([$production]);
 
-        app(InventorySpkSync::class)->clearSpkNumbers($productions, $actor);
+        $removedItem = collect($receipt->items ?? [])
+            ->first(fn (array $item): bool => (int) ($item['spkRowId'] ?? 0) === $rowId);
+        $removedPlus = is_array($removedItem['plus'] ?? null) ? $removedItem['plus'] : [];
+
+        app(InventorySpkSync::class)->clearSpkNumbers($productions, $actor, [$rowId => $removedPlus]);
         $this->clearPluAndSendToMerchDate($productions, $actor);
         $this->relocateProductionsTo($productions, $receipt->dari, $actor);
     }
@@ -570,8 +664,8 @@ class FakturBarangJadiReceiptService
      */
     public function clearPluAndSendToMerchDate(Collection $productions, string $actor): void
     {
-        $hasPlu = Schema::connection('third')->hasColumn('spk', 'plu');
-        $hasSendToMerchDate = Schema::connection('third')->hasColumn('spk', 'send_to_merch_date');
+        $hasPlu = $this->hasThirdColumn('spk', 'plu');
+        $hasSendToMerchDate = $this->hasThirdColumn('spk', 'send_to_merch_date');
 
         if (! $hasPlu && ! $hasSendToMerchDate) {
             return;
@@ -594,11 +688,11 @@ class FakturBarangJadiReceiptService
                 continue;
             }
 
-            if (Schema::connection('third')->hasColumn('spk', 'modified_date')) {
+            if ($this->hasThirdColumn('spk', 'modified_date')) {
                 $payload['modified_date'] = $now;
             }
 
-            if (Schema::connection('third')->hasColumn('spk', 'modified_by')) {
+            if ($this->hasThirdColumn('spk', 'modified_by')) {
                 $payload['modified_by'] = $actor;
             }
 
@@ -611,7 +705,7 @@ class FakturBarangJadiReceiptService
         Carbon|string $date,
         string $actor,
     ): void {
-        if (! Schema::connection('third')->hasColumn('spk', 'send_to_merch_date')) {
+        if (! $this->hasThirdColumn('spk', 'send_to_merch_date')) {
             return;
         }
 
@@ -626,11 +720,11 @@ class FakturBarangJadiReceiptService
                 'send_to_merch_date' => $dateString,
             ];
 
-            if (Schema::connection('third')->hasColumn('spk', 'modified_date')) {
+            if ($this->hasThirdColumn('spk', 'modified_date')) {
                 $payload['modified_date'] = $now;
             }
 
-            if (Schema::connection('third')->hasColumn('spk', 'modified_by')) {
+            if ($this->hasThirdColumn('spk', 'modified_by')) {
                 $payload['modified_by'] = $actor;
             }
 

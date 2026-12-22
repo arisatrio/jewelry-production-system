@@ -289,11 +289,17 @@ class FakturBarangJadiController extends Controller
      * @param  array{
      *     importedReceipts: int,
      *     importedSpk: int,
+     *     skippedSpk?: int,
      *     errors: list<array{row: int, messages: list<string>}>
      * }  $result
      */
     private function flashFakturBarangJadiImportResult(array $result): void
     {
+        $skippedSpk = $result['skippedSpk'] ?? 0;
+        $skippedSuffix = $skippedSpk > 0
+            ? " {$skippedSpk} SPK dilewati (sudah ada di faktur aktif lebih baru, hanya inventori diperbarui)."
+            : '';
+
         if ($result['importedReceipts'] > 0) {
             $receiptLabel = $result['importedReceipts'] === 1
                 ? '1 faktur'
@@ -305,7 +311,12 @@ class FakturBarangJadiController extends Controller
 
             Inertia::flash('toast', [
                 'type' => 'success',
-                'message' => "Import berhasil: {$receiptLabel}, {$spkLabel} tercatat.",
+                'message' => "Import berhasil: {$receiptLabel}, {$spkLabel} tercatat.{$skippedSuffix}",
+            ]);
+        } elseif ($skippedSpk > 0 && $result['errors'] === []) {
+            Inertia::flash('toast', [
+                'type' => 'success',
+                'message' => "Import selesai.{$skippedSuffix}",
             ]);
         }
 

@@ -84,41 +84,75 @@ class InventorySpkSync
 
     /**
      * @param  Collection<int, Production>  $productions
+     * @param  array<int, list<string>>  $additionalPlusByRowId  PLU tambahan per row_id SPK (satu SPK bisa memiliki beberapa PLU di inventori).
      */
-    public function syncSpkNumbers(Collection $productions, string $actor): void
+    public function syncSpkNumbers(Collection $productions, string $actor, array $additionalPlusByRowId = []): void
     {
         $now = now();
 
         foreach ($productions as $production) {
             $spkNo = trim((string) $production->spk_no);
-            $plu = trim((string) $production->plu);
 
-            if ($spkNo === '' || $plu === '') {
+            if ($spkNo === '') {
                 continue;
             }
 
-            $this->syncLegacySpkTableRow($plu, $spkNo, $actor, $now);
-            $this->syncInventoryTableRow($plu, $spkNo, $actor, $now);
+            foreach ($this->pluCodes($production, $additionalPlusByRowId) as $plu) {
+                $this->syncLegacySpkTableRow($plu, $spkNo, $actor, $now);
+                $this->syncInventoryTableRow($plu, $spkNo, $actor, $now);
+            }
         }
     }
 
     /**
-     * @param  Collection<int, Production>  $productions
+     * Isi kolom spk pada tabel inventory untuk satu PLU saja (tanpa menyentuh tabel spk).
      */
-    public function clearSpkNumbers(Collection $productions, string $actor): void
+    public function syncInventorySpkNumberOnly(string $plu, string $spkNo, string $actor): void
+    {
+        $plu = trim($plu);
+        $spkNo = trim($spkNo);
+
+        if ($plu === '' || $spkNo === '') {
+            return;
+        }
+
+        $this->syncInventoryTableRow($plu, $spkNo, $actor, now());
+    }
+
+    /**
+     * @param  Collection<int, Production>  $productions
+     * @param  array<int, list<string>>  $additionalPlusByRowId
+     */
+    public function clearSpkNumbers(Collection $productions, string $actor, array $additionalPlusByRowId = []): void
     {
         $now = now();
 
         foreach ($productions as $production) {
-            $plu = trim((string) $production->plu);
-
-            if ($plu === '') {
-                continue;
+            foreach ($this->pluCodes($production, $additionalPlusByRowId) as $plu) {
+                $this->clearLegacySpkTableRow($plu, $actor, $now);
+                $this->clearInventoryTableRow($plu, $actor, $now);
             }
-
-            $this->clearLegacySpkTableRow($plu, $actor, $now);
-            $this->clearInventoryTableRow($plu, $actor, $now);
         }
+    }
+
+    /**
+     * @param  array<int, list<string>>  $additionalPlusByRowId
+     * @return list<string>
+     */
+    private function pluCodes(Production $production, array $additionalPlusByRowId): array
+    {
+        $codes = [
+            trim((string) $production->plu),
+            ...array_map(
+                fn (mixed $plu): string => trim((string) $plu),
+                $additionalPlusByRowId[(int) $production->row_id] ?? [],
+            ),
+        ];
+
+        return array_values(array_unique(array_filter(
+            $codes,
+            fn (string $code): bool => $code !== '',
+        )));
     }
 
     private function syncLegacySpkTableRow(string $plu, string $spkNo, string $actor, mixed $now): void

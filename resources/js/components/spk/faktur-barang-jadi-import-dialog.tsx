@@ -32,12 +32,18 @@ type PreviewReceiptItem = {
     lastWeight: string | null;
 };
 
+type PreviewSkippedItem = {
+    spkNo: string;
+    plu: string | null;
+};
+
 type PreviewReceipt = {
     docNo: string;
     tanggal: string;
     dari: string;
     untuk: string;
     items: PreviewReceiptItem[];
+    skippedItems: PreviewSkippedItem[];
 };
 
 type PreviewErrorRow = {
@@ -51,6 +57,7 @@ type PreviewSuccess = {
     summary: {
         receiptCount: number;
         spkCount: number;
+        skippedSpkCount: number;
     };
     receipts: PreviewReceipt[];
 };
@@ -200,7 +207,11 @@ export function FakturBarangJadiImportDialog({
 
     const summaryText =
         previewData !== null
-            ? `${previewData.summary.receiptCount} faktur, ${previewData.summary.spkCount} SPK`
+            ? `${previewData.summary.receiptCount} faktur, ${previewData.summary.spkCount} SPK${
+                  previewData.summary.skippedSpkCount > 0
+                      ? `, ${previewData.summary.skippedSpkCount} SPK dilewati (hanya inventori diperbarui)`
+                      : ''
+              }`
             : '';
 
     return (
@@ -364,9 +375,9 @@ export function FakturBarangJadiImportDialog({
                                             </tr>
                                         </thead>
                                         <tbody>
-                                            {receipt.items.map((item) => (
+                                            {receipt.items.map((item, itemIndex) => (
                                                 <tr
-                                                    key={item.spkNo}
+                                                    key={`${item.spkNo}-${item.plu ?? ''}-${itemIndex}`}
                                                     className="border-b last:border-b-0"
                                                 >
                                                     <td className="p-2">
@@ -385,6 +396,27 @@ export function FakturBarangJadiImportDialog({
                                         </tbody>
                                     </table>
                                 </div>
+                                {receipt.skippedItems.length > 0 ? (
+                                    <div className="border-t p-3 text-sm">
+                                        <p className="text-muted-foreground mb-1">
+                                            Dilewati (sudah ada di faktur aktif
+                                            dengan tanggal lebih baru, hanya
+                                            inventori diperbarui):
+                                        </p>
+                                        <ul className="list-disc pl-5">
+                                            {receipt.skippedItems.map(
+                                                (item, itemIndex) => (
+                                                    <li
+                                                        key={`${item.spkNo}-${item.plu ?? ''}-${itemIndex}`}
+                                                    >
+                                                        {item.spkNo} · PLU{' '}
+                                                        {displayValue(item.plu)}
+                                                    </li>
+                                                ),
+                                            )}
+                                        </ul>
+                                    </div>
+                                ) : null}
                             </div>
                         ))}
 
