@@ -140,8 +140,8 @@ function formatCrt(value: string | null): string {
     }
 
     return numeric.toLocaleString('id-ID', {
-        minimumFractionDigits: 4,
-        maximumFractionDigits: 4,
+        minimumFractionDigits: 3,
+        maximumFractionDigits: 3,
     });
 }
 
