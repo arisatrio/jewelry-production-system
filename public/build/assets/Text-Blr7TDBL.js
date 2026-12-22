@@ -1,0 +1,1 @@
+import{La as e}from"./app-CveMTPKe.js";import"./Text-vDcjJ2Zm.js";var t=e(`ui5-text`,[`emptyIndicatorMode`,`maxLines`],[],[],[]);t.displayName=`Text`;export{t};

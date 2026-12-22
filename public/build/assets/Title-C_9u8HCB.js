@@ -1,1 +1,0 @@
-import{La as e}from"./app-gbS6rHXQ.js";var t=e(`ui5-title`,[`level`,`size`,`wrappingType`],[],[],[]);t.displayName=`Title`;export{t};
