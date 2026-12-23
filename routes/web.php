@@ -25,7 +25,6 @@ use App\Http\Controllers\MsItemVarianceStoneController;
 use App\Http\Controllers\PolishFinishedGoodController;
 use App\Http\Controllers\PolishFrameController;
 use App\Http\Controllers\ProductionController;
-use App\Http\Controllers\QuickLoginController;
 use App\Http\Controllers\ResinController;
 use App\Http\Controllers\ShopFloorDashboardController;
 use App\Http\Controllers\SkuMasterController;
@@ -62,10 +61,6 @@ Route::bind('spkDiamond', function (string $value): SpkDiamond {
         ->where('is_deleted', 0)
         ->firstOrFail();
 });
-
-Route::post('login/quick', [QuickLoginController::class, 'store'])
-    ->middleware(['guest:web', 'throttle:login'])
-    ->name('login.quick');
 
 Route::get('share/spk/{token}', [ProductionController::class, 'publicShare'])
     ->where('token', '[0-9]+(?:\.[0-9]+)?\.[a-f0-9]{16}')

@@ -7,23 +7,29 @@ import {
     type KeyboardEvent,
     type ReactNode,
 } from 'react';
-import { Link, router, usePage } from '@inertiajs/react';
-import employeeIcon from '@ui5/webcomponents-icons/dist/employee.js';
+import { router, usePage } from '@inertiajs/react';
 import exitFullScreenIcon from '@ui5/webcomponents-icons/dist/exit-full-screen.js';
 import fullScreenIcon from '@ui5/webcomponents-icons/dist/full-screen.js';
-import logIcon from '@ui5/webcomponents-icons/dist/log.js';
+import journeyDepartIcon from '@ui5/webcomponents-icons/dist/journey-depart.js';
 import searchIcon from '@ui5/webcomponents-icons/dist/search.js';
-import settingsIcon from '@ui5/webcomponents-icons/dist/action-settings.js';
 import { Avatar } from '@ui5/webcomponents-react/Avatar';
+import { Button } from '@ui5/webcomponents-react/Button';
 import { Icon } from '@ui5/webcomponents-react/Icon';
 import { ListItemStandard } from '@ui5/webcomponents-react/ListItemStandard';
 import { Menu } from '@ui5/webcomponents-react/Menu';
 import { MenuItem } from '@ui5/webcomponents-react/MenuItem';
-import { MenuSeparator } from '@ui5/webcomponents-react/MenuSeparator';
 import { ShellBar } from '@ui5/webcomponents-react/ShellBar';
 import { ShellBarItem } from '@ui5/webcomponents-react/ShellBarItem';
+import {
+    Dialog,
+    DialogContent,
+    DialogDescription,
+    DialogFooter,
+    DialogHeader,
+    DialogTitle,
+} from '@/components/ui/dialog';
+import { useInitials } from '@/hooks/use-initials';
 import { logout } from '@/routes';
-import { edit as editProfile } from '@/routes/profile';
 import { index as spkIndex, show as spkShow } from '@/routes/spk';
 import { suggestions as searchSpkSuggestions } from '@/routes/spk/select';
 import { cn } from '@/lib/utils';
@@ -36,8 +42,6 @@ import {
     type ShellNavDropdown,
     type ShellNavItem,
 } from '@/components/fiori/nav-config';
-
-const PROFILE_SETTINGS_LINKS_ENABLED = false;
 
 type SpkSearchSuggestion = {
     rowId: number;
@@ -65,7 +69,6 @@ export type AppShellHeaderProps = {
     showNotifications?: boolean;
     notificationsCount?: string;
     onNotificationsClick?: () => void;
-    settingsHref?: string;
     primaryNavItems?: ShellNavItem[];
     moduleNavItems?: ShellNavItem[];
     midDropdowns?: ShellNavDropdown[];
@@ -151,7 +154,6 @@ export default function AppShellHeader({
     showNotifications = true,
     notificationsCount = '3',
     onNotificationsClick,
-    settingsHref,
     primaryNavItems = defaultPrimaryNavItems,
     moduleNavItems = defaultModuleNavItems,
     midDropdowns = defaultMidDropdowns,
@@ -161,7 +163,7 @@ export default function AppShellHeader({
 }: AppShellHeaderProps) {
     const page = usePage();
     const userName = userNameProp ?? page.props.auth.user?.name ?? 'Guest';
-    const resolvedSettingsHref = settingsHref ?? editProfile.url();
+    const getInitials = useInitials();
 
     const isActiveMenuControlled = controlledActiveMenu !== undefined;
     const [uncontrolledActiveMenu, setUncontrolledActiveMenu] =
@@ -290,13 +292,8 @@ export default function AppShellHeader({
     );
 
     const [openDropdownId, setOpenDropdownId] = useState<string | null>(null);
-    const [isProfileMenuOpen, setIsProfileMenuOpen] = useState(false);
-    const [profileMenuOpener, setProfileMenuOpener] = useState<
-        HTMLElement | undefined
-    >();
     const [isFullscreen, setIsFullscreen] = useState(false);
-    const pendingProfileActionRef = useRef<string | null>(null);
-    const ignoreProfileClickRef = useRef(false);
+    const [isLogoutDialogOpen, setIsLogoutDialogOpen] = useState(false);
 
     const primaryModuleNavItems = moduleNavItems.filter(
         (item) => item.text === 'SPK',
@@ -438,24 +435,17 @@ export default function AppShellHeader({
         }
     };
 
-    const runProfileMenuAction = (text: string) => {
-        if (text === 'Profile') {
-            if (!PROFILE_SETTINGS_LINKS_ENABLED) {
-                return;
-            }
+    const handleLogout = () => {
+        router.flushAll();
+        router.visit(logout.url(), {
+            method: 'post',
+            preserveState: false,
+        });
+    };
 
-            router.visit(editProfile.url());
-
-            return;
-        }
-
-        if (text === 'Logout') {
-            router.flushAll();
-            router.visit(logout.url(), {
-                method: 'post',
-                preserveState: false,
-            });
-        }
+    const confirmLogout = () => {
+        setIsLogoutDialogOpen(false);
+        handleLogout();
     };
 
     const isDropdownActive = (dropdown: ShellNavDropdown): boolean =>
@@ -654,9 +644,7 @@ export default function AppShellHeader({
                 <ShellBar
                     accessibilityAttributes={{
                         profile: {
-                            hasPopup: 'menu',
-                            expanded: isProfileMenuOpen ? 'true' : 'false',
-                            name: 'Profile',
+                            name: 'Keluar',
                         },
                     }}
                     showNotifications={showNotifications}
@@ -685,7 +673,7 @@ export default function AppShellHeader({
                     profile={
                         <Avatar
                             className="shellProfileAvatar"
-                            icon={employeeIcon}
+                            icon={journeyDepartIcon}
                             size="XS"
                             shape="Circle"
                             colorScheme="Transparent"
@@ -708,12 +696,8 @@ export default function AppShellHeader({
                         onNotificationsClick?.();
                     }}
                     onProfileClick={(event) => {
-                        if (ignoreProfileClickRef.current) {
-                            return;
-                        }
-
-                        setProfileMenuOpener(event.detail.targetRef);
-                        setIsProfileMenuOpen(true);
+                        event.preventDefault();
+                        setIsLogoutDialogOpen(true);
                     }}
                 >
                     <ShellBarItem
@@ -730,26 +714,6 @@ export default function AppShellHeader({
                     />
                 </ShellBar>
                 {headerUtilities}
-                {PROFILE_SETTINGS_LINKS_ENABLED ? (
-                    <Link
-                        href={resolvedSettingsHref}
-                        className="shellSettingsBtn"
-                        aria-label="Pengaturan"
-                        title="Pengaturan"
-                    >
-                        <Icon name={settingsIcon} />
-                    </Link>
-                ) : (
-                    <button
-                        type="button"
-                        className="shellSettingsBtn"
-                        disabled
-                        aria-label="Pengaturan"
-                        title="Pengaturan"
-                    >
-                        <Icon name={settingsIcon} />
-                    </button>
-                )}
             </div>
             {allDropdowns.map((dropdown) => (
                 <Menu
@@ -769,38 +733,64 @@ export default function AppShellHeader({
                     {renderNestedMenuItems(dropdown.items)}
                 </Menu>
             ))}
-            <Menu
-                open={isProfileMenuOpen}
-                opener={profileMenuOpener}
-                onClose={() => {
-                    setIsProfileMenuOpen(false);
-
-                    const action = pendingProfileActionRef.current;
-                    pendingProfileActionRef.current = null;
-
-                    if (!action) {
-                        return;
-                    }
-
-                    window.setTimeout(() => {
-                        runProfileMenuAction(action);
-                        ignoreProfileClickRef.current = false;
-                    }, 0);
-                }}
-                onItemClick={(event) => {
-                    pendingProfileActionRef.current = event.detail.text;
-                    ignoreProfileClickRef.current = true;
-                    setIsProfileMenuOpen(false);
-                }}
+            <Dialog
+                open={isLogoutDialogOpen}
+                onOpenChange={setIsLogoutDialogOpen}
             >
-                <MenuItem
-                    text="Profile"
-                    icon={employeeIcon}
-                    disabled={!PROFILE_SETTINGS_LINKS_ENABLED}
-                />
-                <MenuSeparator />
-                <MenuItem text="Logout" icon={logIcon} />
-            </Menu>
+                <DialogContent className="shellLogoutDialog">
+                    <div className="shellLogoutDialogVisual" aria-hidden="true">
+                        <span className="shellLogoutDialogIconRing">
+                            <Icon
+                                name={journeyDepartIcon}
+                                mode="Decorative"
+                                className="shellLogoutDialogIcon"
+                            />
+                        </span>
+                    </div>
+
+                    <DialogHeader className="shellLogoutDialogHeader">
+                        <DialogTitle>Keluar dari aplikasi?</DialogTitle>
+                        <DialogDescription>
+                            Sesi Anda akan diakhiri. Anda bisa masuk lagi
+                            kapan saja dengan akun yang sama.
+                        </DialogDescription>
+                    </DialogHeader>
+
+                    <div className="shellLogoutDialogUser">
+                        <span
+                            className="shellLogoutDialogUserAvatar"
+                            aria-hidden="true"
+                        >
+                            {getInitials(userName)}
+                        </span>
+                        <div className="shellLogoutDialogUserMeta">
+                            <span className="shellLogoutDialogUserName">
+                                {userName}
+                            </span>
+                            <span className="shellLogoutDialogUserHint">
+                                Akun yang akan keluar
+                            </span>
+                        </div>
+                    </div>
+
+                    <DialogFooter className="shellLogoutDialogFooter">
+                        <Button
+                            design="Transparent"
+                            type="Button"
+                            onClick={() => setIsLogoutDialogOpen(false)}
+                        >
+                            Batal
+                        </Button>
+                        <Button
+                            design="Negative"
+                            type="Button"
+                            onClick={confirmLogout}
+                        >
+                            Keluar
+                        </Button>
+                    </DialogFooter>
+                </DialogContent>
+            </Dialog>
         </>
     );
 }

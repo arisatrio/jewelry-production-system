@@ -32,6 +32,40 @@ void addCustomCSS(
     min-width: 0;
     flex: 1 1 auto;
   }
+
+  :host {
+    background: transparent;
+    box-shadow: none;
+    --sapPageHeader_BorderColor: transparent;
+    --sapShellColor: transparent;
+    --sapButton_IconColor: #fff;
+    --sapButton_Lite_TextColor: #fff;
+    --sapContent_IconColor: #fff;
+    --sapContent_ContrastIconColor: #fff;
+    --sapShell_TextColor: #fff;
+    --sapShell_InteractiveTextColor: #fff;
+    --sapShell_Hover_TextColor: #fff;
+  }
+
+  .ui5-shellbar-action-button,
+  .ui5-shellbar-image-button,
+  .ui5-shellbar-action-button ui5-icon,
+  .ui5-shellbar-image-button ui5-icon,
+  ::slotted(ui5-shellbar-item),
+  ::slotted(ui5-button) {
+    color: #fff;
+    --sapContent_IconColor: #fff;
+    --sapContent_ContrastIconColor: #fff;
+    --sapButton_IconColor: #fff;
+    --sapButton_Lite_TextColor: #fff;
+    --sapButton_TextColor: #fff;
+  }
+
+  .ui5-shellbar-action-button:hover,
+  .ui5-shellbar-image-button:hover {
+    background: rgb(255 255 255 / 16%);
+    color: #fff;
+  }
   `,
 );
 

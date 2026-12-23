@@ -2,12 +2,31 @@
 
 use App\Models\User;
 use Illuminate\Support\Facades\RateLimiter;
+use Inertia\Testing\AssertableInertia as Assert;
 use Laravel\Fortify\Features;
 
 test('login screen can be rendered', function () {
     $response = $this->get(route('login'));
 
     $response->assertOk();
+
+    $response->assertInertia(fn (Assert $page) => $page
+        ->component('auth/login'),
+    );
+});
+
+test('login background image is publicly available', function () {
+    expect(public_path('images/bg.jpg'))->toBeFile();
+});
+
+test('login button uses the fiori brand color', function () {
+    $source = file_get_contents(resource_path('js/pages/auth/login.tsx'));
+
+    expect($source)
+        ->toContain('data-test="login-button"')
+        ->toContain('bg-[var(--sap-fiori-brand)]')
+        ->toContain('hover:bg-[var(--sap-fiori-brand-hover)]')
+        ->toContain('active:bg-[var(--sap-fiori-brand-active)]');
 });
 
 test('users can authenticate using the login screen', function () {
@@ -97,41 +116,10 @@ test('users are rate limited', function () {
     $response->assertTooManyRequests();
 });
 
-test('users can authenticate with quick login', function () {
-    $user = User::factory()->create();
+test('quick login is no longer available', function () {
+    $this->post('/login/quick', [
+        'user_id' => 'someone',
+    ])->assertNotFound();
 
-    $response = $this->post(route('login.quick'), [
-        'user_id' => $user->user_id,
-    ]);
-
-    $this->assertAuthenticated();
-    $response->assertRedirect(route('home'));
-});
-
-test('quick login fails for unknown user id', function () {
-    $response = $this->post(route('login.quick'), [
-        'user_id' => 'unknown-user',
-    ]);
-
-    $this->assertGuest();
-    $response->assertSessionHasErrors('user_id');
-});
-
-test('quick login with two factor enabled is redirected to two factor challenge', function () {
-    $this->skipUnlessFortifyHas(Features::twoFactorAuthentication());
-
-    Features::twoFactorAuthentication([
-        'confirm' => true,
-        'confirmPassword' => true,
-    ]);
-
-    $user = User::factory()->withTwoFactor()->create();
-
-    $response = $this->post(route('login.quick'), [
-        'user_id' => $user->user_id,
-    ]);
-
-    $response->assertRedirect(route('two-factor.login'));
-    $response->assertSessionHas('login.id', $user->id);
     $this->assertGuest();
 });

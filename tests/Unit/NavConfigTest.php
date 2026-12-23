@@ -4,6 +4,30 @@ use Tests\TestCase;
 
 uses(TestCase::class);
 
+test('shell header active menu uses thick brand underline', function () {
+    $shell = file_get_contents(resource_path('css/fiori-shell.css'));
+
+    expect($shell)->not->toBeFalse()
+        ->and($shell)->toContain('.appNavItem.is-active {')
+        ->and($shell)->toContain('box-shadow: inset 0 -4px 0 var(--sap-fiori-brand, #0070f2);');
+});
+
+test('shell header profile slot shows logout confirmation without settings button', function () {
+    $header = file_get_contents(resource_path('js/components/fiori/app-shell-header.tsx'));
+
+    expect($header)->not->toBeFalse()
+        ->and($header)->not->toContain('shellSettingsBtn')
+        ->and($header)->not->toContain('action-settings')
+        ->and($header)->toContain('icon={journeyDepartIcon}')
+        ->and($header)->toContain('journey-depart.js')
+        ->and($header)->toContain('isLogoutDialogOpen')
+        ->and($header)->toContain('setIsLogoutDialogOpen(true)')
+        ->and($header)->toContain('confirmLogout')
+        ->and($header)->toContain('Keluar dari aplikasi?')
+        ->and($header)->toContain('logout.url()')
+        ->and($header)->not->toContain('isProfileMenuOpen');
+});
+
 test('module navigation is rendered inside the shell header', function () {
     $header = file_get_contents(resource_path('js/components/fiori/app-shell-header.tsx'));
 
@@ -11,6 +35,54 @@ test('module navigation is rendered inside the shell header', function () {
         ->and($header)->toContain('appNav--header')
         ->and($header)->toContain('shellHeaderMain')
         ->and($header)->not->toContain('<nav className="appNav" aria-label="Menu modul">');
+});
+
+test('shell header brand text is black', function () {
+    $shell = file_get_contents(resource_path('css/fiori-shell.css'));
+    $header = file_get_contents(resource_path('js/components/fiori/app-shell-header.tsx'));
+
+    expect($shell)->not->toBeFalse()
+        ->and($header)->not->toBeFalse()
+        ->and($header)->toContain('shellBrandText')
+        ->and($shell)->toContain(".shellBrandText {\n    font-size: 0.7rem;\n    font-weight: 600;\n    letter-spacing: 0.02em;\n    color: #000;\n    white-space: nowrap;\n}");
+});
+
+test('shell header has no brand blue bottom border', function () {
+    $shell = file_get_contents(resource_path('css/fiori-shell.css'));
+
+    expect($shell)->not->toBeFalse()
+        ->and($shell)->toContain('--shell-header-bottom-border-width: 0.125rem;')
+        ->and($shell)->toContain('--shell-header-bottom-border-color: var(--sapPageHeader_BorderColor, #d9d9d9);')
+        ->and($shell)->toContain('border-bottom: var(--shell-header-bottom-border-width) solid')
+        ->and($shell)->toContain('var(--shell-header-bottom-border-color);')
+        ->and($shell)->not->toContain('0 4px 14px rgba(15, 23, 42, 0.14)')
+        ->and($shell)->not->toContain('border-bottom: 5px solid var(--sap-fiori-brand, #0070f2);')
+        ->and($shell)->toContain('height: calc(100% - 4.25rem);');
+});
+
+test('shell header account area uses brand blue background', function () {
+    $shell = file_get_contents(resource_path('css/fiori-shell.css'));
+    $assets = file_get_contents(resource_path('js/lib/ui5-shell-assets.ts'));
+
+    expect($shell)->not->toBeFalse()
+        ->and($assets)->not->toBeFalse()
+        ->and($shell)->toContain('.shellHeaderWrap::after')
+        ->and($shell)->toContain('--sapPageHeader_BorderColor: transparent;')
+        ->and($shell)->toContain(".shellHeaderWrap ui5-shellbar {\n    position: relative;\n    z-index: 1;\n    width: 100%;\n    max-height: var(--shell-header-height);\n    background: transparent;\n    box-shadow: none;\n    --sapShellColor: transparent;\n    --sapPageHeader_BorderColor: transparent;\n}")
+        ->and($shell)->toContain('background: var(--sap-fiori-brand, #0070f2);')
+        ->and($shell)->toContain('.shellHeaderEnd::after')
+        ->and($shell)->toContain('--shell-header-actions-blue-width')
+        ->and($shell)->toContain(".shellUserMeta {\n    position: relative;\n    z-index: 1;\n    display: flex;\n    flex-direction: column;\n    align-items: flex-end;\n    justify-content: center;\n    align-self: stretch;\n    gap: 0.1rem;\n    padding-inline: 0.85rem 0.75rem;\n    line-height: 1.2;\n    white-space: nowrap;\n    flex-shrink: 0;\n    background: transparent;\n}")
+        ->and($shell)->toContain('.shellGreeting {'."\n".'    font-size: 0.8125rem;'."\n".'    font-weight: 600;'."\n".'    color: #fff;')
+        ->and($assets)->toContain('--sapShellColor: transparent;')
+        ->and($assets)->toContain('--sapPageHeader_BorderColor: transparent;')
+        ->and($assets)->toContain('--sapContent_IconColor: #fff;')
+        ->and($assets)->toContain('.ui5-shellbar-action-button')
+        ->and($shell)->toContain('.shellHeaderWrap ui5-shellbar ui5-button')
+        ->and($shell)->toContain('--sapContent_IconColor: #fff;')
+        ->and($shell)->not->toContain('.shellSettingsBtn')
+        ->and($shell)->not->toContain('--shell-header-logout-icon-color')
+        ->and($shell)->toContain('.shellLogoutDialogUser');
 });
 
 test('spk index toolbar links to reparasi list beside tanda terima', function () {
