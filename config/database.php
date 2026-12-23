@@ -221,4 +221,20 @@ return [
 
     ],
 
+    /*
+    |--------------------------------------------------------------------------
+    | Legacy connection schema manifests
+    |--------------------------------------------------------------------------
+    |
+    | PHP manifests for the immutable second/third databases. When present,
+    | schema repositories avoid information_schema queries at runtime.
+    | Regenerate after a rare legacy schema change: php artisan legacy:schema-dump
+    |
+    */
+
+    'legacy_schema_manifests' => [
+        'second' => database_path('schema/second.manifest.php'),
+        'third' => database_path('schema/third.manifest.php'),
+    ],
+
 ];

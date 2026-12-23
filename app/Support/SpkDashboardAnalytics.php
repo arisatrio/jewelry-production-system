@@ -6,6 +6,10 @@ use App\Models\Employee;
 use App\Models\Production;
 use App\Models\SkuMaster;
 use App\Models\SkuPrefixCategory;
+use App\Repositories\SpkCompletionRepository;
+use App\Repositories\SpkProcessDateRepository;
+use App\Repositories\SpkReadRepository;
+use App\Repositories\ThirdConnectionSchema;
 use Carbon\Carbon;
 use Carbon\CarbonInterface;
 use Illuminate\Database\Query\Builder;
@@ -87,6 +91,29 @@ class SpkDashboardAnalytics
         'polishfinishedgood',
     ];
 
+    /**
+     * @var list<string>
+     */
+    public const DASHBOARD_LIST_KEYS = [
+        'draft',
+        'confirmed',
+        'inProgress',
+        'overdue',
+        'doneRangka',
+        'doneBarangJadi',
+        'todayCreated',
+        'todayInProcess',
+        'todayTarget',
+        'weekTarget',
+        'needsAttention',
+        'monthTarget',
+        'todayCompleted',
+        'productionTypes',
+        'itemDistribution',
+        'bottleneck',
+        'forecast',
+    ];
+
     private CarbonInterface $periodStart;
 
     private CarbonInterface $periodEnd;
@@ -101,12 +128,49 @@ class SpkDashboardAnalytics
      */
     private ?array $needsAttentionSpkIds = null;
 
-    public function __construct(?CarbonInterface $month = null)
-    {
+    public function __construct(
+        ?CarbonInterface $month = null,
+        ?ThirdConnectionSchema $schema = null,
+        ?SpkReadRepository $spkRead = null,
+        ?SpkCompletionRepository $completions = null,
+        ?SpkProcessSlaResolver $processSla = null,
+        ?SpkProcessDateRepository $processDates = null,
+    ) {
+        $this->schema = $schema ?? app(ThirdConnectionSchema::class);
+        $this->spkRead = $spkRead ?? app(SpkReadRepository::class);
+        $this->completions = $completions ?? app(SpkCompletionRepository::class);
+        $this->processSla = $processSla ?? app(SpkProcessSlaResolver::class);
+        $this->processDates = $processDates ?? app(SpkProcessDateRepository::class);
+
         $anchor = Carbon::parse(($month ?? now())->toDateTimeString())->startOfMonth();
         $this->periodStart = $anchor->copy()->startOfDay();
         $this->periodEnd = $anchor->copy()->endOfMonth()->endOfDay();
     }
+
+    private ThirdConnectionSchema $schema;
+
+    private SpkReadRepository $spkRead;
+
+    private SpkCompletionRepository $completions;
+
+    private SpkProcessSlaResolver $processSla;
+
+    private SpkProcessDateRepository $processDates;
+
+    /** @var array<int, string> */
+    private array $tipeItemLabelCache = [];
+
+    /** @var array<int, SkuMaster> */
+    private array $skuMasterCache = [];
+
+    /** @var array<int, SkuPrefixCategory> */
+    private array $skuPrefixCache = [];
+
+    /** @var array<int, string> */
+    private array $lastProcessDateCache = [];
+
+    /** @var list<int>|null */
+    private ?array $monthScopedSpkIdsCache = null;
 
     /**
      * Exclusive backlog group used by dashboard cards / SPK list.
@@ -182,31 +246,7 @@ class SpkDashboardAnalytics
      */
     public static function completedProductionKinds(array $spkIds): array
     {
-        $barangJadiIds = array_flip([
-            ...self::completedPolesChromeSpkIds($spkIds),
-            ...self::completedReferencePolesBarangJadiSpkIds($spkIds),
-            ...self::completedReferenceFinishingSpkIds($spkIds),
-            ...self::completedPasangBatuTrackBarangJadiSpkIds($spkIds),
-        ]);
-        $rangkaIds = array_flip(self::completedTerminalPolesRangkaSpkIds($spkIds));
-
-        $kinds = [];
-
-        foreach ($spkIds as $spkId) {
-            $id = (int) $spkId;
-
-            if ($id <= 0) {
-                continue;
-            }
-
-            if (isset($barangJadiIds[$id])) {
-                $kinds[$id] = self::KEY_DONE_BARANG_JADI;
-            } elseif (isset($rangkaIds[$id])) {
-                $kinds[$id] = self::KEY_DONE_RANGKA;
-            }
-        }
-
-        return $kinds;
+        return app(SpkCompletionRepository::class)->completedProductionKinds($spkIds);
     }
 
     /**
@@ -215,7 +255,7 @@ class SpkDashboardAnalytics
      */
     public static function completedPolesChromeSpkIds(array $spkIds): array
     {
-        return self::completedSpkIdsFromTable('polishfinishedgood', self::POLES_CHROME_DONE_STATUSES, $spkIds);
+        return app(SpkCompletionRepository::class)->completedPolesChromeSpkIds($spkIds);
     }
 
     /**
@@ -224,7 +264,7 @@ class SpkDashboardAnalytics
      */
     public static function completedPolesRangkaSpkIds(array $spkIds): array
     {
-        return self::completedSpkIdsFromTable('polishframe', self::POLES_RANGKA_DONE_STATUSES, $spkIds);
+        return app(SpkCompletionRepository::class)->completedPolesRangkaSpkIds($spkIds);
     }
 
     /**
@@ -235,18 +275,7 @@ class SpkDashboardAnalytics
      */
     public static function completedTerminalPolesRangkaSpkIds(array $spkIds): array
     {
-        $rangkaIds = self::completedPolesRangkaSpkIds($spkIds);
-
-        if ($rangkaIds === []) {
-            return [];
-        }
-
-        $withLaterProcesses = array_flip(self::spkIdsWithPasangBatuOrPolesChrome($rangkaIds));
-
-        return array_values(array_filter(
-            $rangkaIds,
-            fn (int $id): bool => ! isset($withLaterProcesses[$id]),
-        ));
+        return app(SpkCompletionRepository::class)->completedTerminalPolesRangkaSpkIds($spkIds);
     }
 
     /**
@@ -258,36 +287,7 @@ class SpkDashboardAnalytics
      */
     public static function completedPasangBatuTrackBarangJadiSpkIds(array $spkIds): array
     {
-        $rangkaIds = self::completedPolesRangkaSpkIds($spkIds);
-
-        if ($rangkaIds === []) {
-            return [];
-        }
-
-        $pasangBatuDoneIds = array_flip(
-            self::completedSpkIdsFromTable('diamondmounting', self::PASANG_BATU_DONE_STATUSES, $rangkaIds),
-        );
-
-        if (! Schema::connection('third')->hasTable('spk')
-            || ! Schema::connection('third')->hasColumn('spk', 'last_process')) {
-            return array_values(array_filter(
-                $rangkaIds,
-                fn (int $id): bool => isset($pasangBatuDoneIds[$id]),
-            ));
-        }
-
-        $lastProcessPasangBatuIds = DB::connection('third')
-            ->table('spk')
-            ->whereIn('row_id', $rangkaIds)
-            ->whereRaw("UPPER(TRIM(COALESCE(last_process, ''))) = 'PASANG BATU'")
-            ->pluck('row_id')
-            ->map(fn (mixed $id): int => (int) $id)
-            ->all();
-
-        return array_values(array_unique([
-            ...array_filter($rangkaIds, fn (int $id): bool => isset($pasangBatuDoneIds[$id])),
-            ...$lastProcessPasangBatuIds,
-        ]));
+        return app(SpkCompletionRepository::class)->completedPasangBatuTrackBarangJadiSpkIds($spkIds);
     }
 
     /**
@@ -296,41 +296,7 @@ class SpkDashboardAnalytics
      */
     public static function spkIdsWithPasangBatuOrPolesChrome(array $spkIds): array
     {
-        $spkIds = collect($spkIds)
-            ->map(fn (mixed $id): int => (int) $id)
-            ->filter(fn (int $id): bool => $id > 0)
-            ->unique()
-            ->values()
-            ->all();
-
-        if ($spkIds === []) {
-            return [];
-        }
-
-        $found = [];
-
-        foreach (self::PASANG_BATU_OR_POLES_CHROME_TABLES as $table) {
-            if (! Schema::connection('third')->hasTable($table)) {
-                continue;
-            }
-
-            $query = DB::connection('third')
-                ->table($table)
-                ->whereIn('spk_id', $spkIds);
-
-            if (Schema::connection('third')->hasColumn($table, 'is_deleted')) {
-                $query->where(function ($builder): void {
-                    $builder->whereNull('is_deleted')
-                        ->orWhere('is_deleted', 0);
-                });
-            }
-
-            foreach ($query->distinct()->pluck('spk_id') as $spkId) {
-                $found[(int) $spkId] = true;
-            }
-        }
-
-        return array_map('intval', array_keys($found));
+        return app(SpkCompletionRepository::class)->spkIdsWithPasangBatuOrPolesChrome($spkIds);
     }
 
     /**
@@ -389,11 +355,7 @@ class SpkDashboardAnalytics
      */
     public static function completedReferencePolesBarangJadiSpkIds(array $spkIds): array
     {
-        return self::completedReferenceSpkIdsFromTable(
-            'polishfinishedgood',
-            self::POLES_BARANG_JADI_REF_DONE_STATUSES,
-            $spkIds,
-        );
+        return app(SpkCompletionRepository::class)->completedReferencePolesBarangJadiSpkIds($spkIds);
     }
 
     /**
@@ -404,92 +366,7 @@ class SpkDashboardAnalytics
      */
     public static function completedReferenceFinishingSpkIds(array $spkIds): array
     {
-        return self::completedReferenceSpkIdsFromTable(
-            'finishinghandmade',
-            self::FINISHING_REF_DONE_STATUSES,
-            $spkIds,
-        );
-    }
-
-    /**
-     * @param  list<string>  $statuses
-     * @param  list<int|string|null>  $spkIds
-     * @return list<int>
-     */
-    private static function completedReferenceSpkIdsFromTable(string $table, array $statuses, array $spkIds): array
-    {
-        $spkIds = collect($spkIds)
-            ->map(fn (mixed $id): int => (int) $id)
-            ->filter(fn (int $id): bool => $id > 0)
-            ->unique()
-            ->values()
-            ->all();
-
-        if (
-            $spkIds === []
-            || ! Schema::connection('third')->hasTable($table)
-            || ! Schema::connection('third')->hasTable('spk')
-            || ! Schema::connection('third')->hasColumn('spk', 'spk_type')
-        ) {
-            return [];
-        }
-
-        $query = DB::connection('third')
-            ->table("{$table} as process")
-            ->join('spk', 'spk.row_id', '=', 'process.spk_id')
-            ->whereIn('process.spk_id', $spkIds)
-            ->whereIn('process.status', $statuses)
-            ->whereIn('spk.spk_type', SpkService::REFERENCE_TYPES);
-
-        if (Schema::connection('third')->hasColumn($table, 'is_deleted')) {
-            $query->where(function ($builder): void {
-                $builder->whereNull('process.is_deleted')
-                    ->orWhere('process.is_deleted', 0);
-            });
-        }
-
-        return $query
-            ->distinct()
-            ->pluck('process.spk_id')
-            ->map(fn (mixed $id): int => (int) $id)
-            ->all();
-    }
-
-    /**
-     * @param  list<string>  $statuses
-     * @param  list<int|string|null>  $spkIds
-     * @return list<int>
-     */
-    private static function completedSpkIdsFromTable(string $table, array $statuses, array $spkIds): array
-    {
-        $spkIds = collect($spkIds)
-            ->map(fn (mixed $id): int => (int) $id)
-            ->filter(fn (int $id): bool => $id > 0)
-            ->unique()
-            ->values()
-            ->all();
-
-        if ($spkIds === [] || ! Schema::connection('third')->hasTable($table)) {
-            return [];
-        }
-
-        $query = DB::connection('third')
-            ->table($table)
-            ->whereIn('spk_id', $spkIds)
-            ->whereIn('status', $statuses);
-
-        if (Schema::connection('third')->hasColumn($table, 'is_deleted')) {
-            $query->where(function ($builder): void {
-                $builder->whereNull('is_deleted')
-                    ->orWhere('is_deleted', 0);
-            });
-        }
-
-        return $query
-            ->distinct()
-            ->pluck('spk_id')
-            ->map(fn (mixed $id): int => (int) $id)
-            ->all();
+        return app(SpkCompletionRepository::class)->completedReferenceFinishingSpkIds($spkIds);
     }
 
     /**
@@ -511,26 +388,32 @@ class SpkDashboardAnalytics
      *
      * @return array<string, mixed>
      */
+    private const DASHBOARD_PRIME_ROW_LIMIT = 2000;
+
     public function summarize(): array
+    {
+        return array_merge($this->summarizeWithoutLists(), $this->summarizeLists());
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    public function summarizeWithoutLists(): array
     {
         $spkStats = $this->resolveSpkStats();
         $productionTypes = $this->resolveDistribution('spk_type', 10);
         $itemDistribution = $this->resolveItemDistribution(12);
-        $shrink = $this->resolveShrinkAnalytics();
+        $shrink = $this->resolveShrinkAnalytics(includeByProcess: false);
         $gold = $this->resolveGoldAnalytics();
         $stone = $this->resolveStoneAnalytics();
         $control = $this->resolveControlAnalytics($spkStats, $gold);
-        $craftsmen = $this->resolveCraftsmanRanking();
         $forecast = $this->resolveProductionForecast();
         $planningDaily = $this->resolvePlanningDaily();
         $createdDaily = $this->resolveCreatedDaily();
         $today = $this->resolveTodayMetrics();
         $weekTarget = $this->resolveWeekTargetMetrics();
-        $needsAttentionSpk = count($this->resolveNeedsAttentionSpkIds());
-        $statusLists = $this->resolveStatusLists();
-        $todayLists = $this->resolveTodayLists();
+        $needsAttentionSpk = $today['needsAttentionSpk'];
         $inProgressByProcess = $this->resolveInProgressByProcess();
-        $chartLists = $this->resolveChartLists();
 
         return [
             'period' => [
@@ -579,21 +462,55 @@ class SpkDashboardAnalytics
             'needsAttention' => [
                 'count' => $needsAttentionSpk,
             ],
-            'statusLists' => $statusLists,
-            'todayLists' => $todayLists,
-            'chartLists' => $chartLists,
             'productionTypes' => $productionTypes,
             'itemDistribution' => $itemDistribution,
             'inProgressByProcess' => $inProgressByProcess,
             'shrink' => $shrink,
             'control' => $control,
-            'craftsmen' => $craftsmen,
+            'craftsmen' => [],
             'gold' => $gold,
             'stone' => $stone,
             'forecast' => $forecast,
             'planningDaily' => $planningDaily,
             'createdDaily' => $createdDaily,
         ];
+    }
+
+    /**
+     * @return array{
+     *     statusLists: array<string, mixed>,
+     *     todayLists: array<string, mixed>,
+     *     chartLists: array<string, mixed>
+     * }
+     */
+    public function summarizeLists(): array
+    {
+        $this->primeDashboardCaches();
+
+        return [
+            'statusLists' => $this->resolveStatusLists(),
+            'todayLists' => $this->resolveTodayLists(),
+            'chartLists' => $this->resolveChartLists(),
+        ];
+    }
+
+    /**
+     * @return list<array<string, mixed>>
+     */
+    public function resolveDashboardList(string $key): array
+    {
+        if (! $this->schema->hasTable('spk')) {
+            return [];
+        }
+
+        return match ($key) {
+            'draft', 'confirmed', 'inProgress', 'overdue' => $this->statusListFor($key),
+            'doneRangka' => $this->statusListFor(self::KEY_DONE_RANGKA),
+            'doneBarangJadi' => $this->statusListFor(self::KEY_DONE_BARANG_JADI),
+            'todayCreated', 'todayInProcess', 'todayTarget', 'weekTarget', 'needsAttention', 'monthTarget', 'todayCompleted' => $this->todayListFor($key),
+            'productionTypes', 'itemDistribution', 'bottleneck', 'forecast' => $this->chartListFor($key),
+            default => [],
+        };
     }
 
     /**
@@ -845,7 +762,7 @@ class SpkDashboardAnalytics
             'completedPlu' => [],
         ];
 
-        if (! Schema::connection('third')->hasTable('spk')) {
+        if (! $this->schema->hasTable('spk')) {
             return [
                 'period' => [
                     'label' => (string) $year,
@@ -906,7 +823,7 @@ class SpkDashboardAnalytics
         $completedWithPlu = 0;
         $completedWithoutPlu = 0;
 
-        if (Schema::connection('third')->hasColumn('spk', 'plu')) {
+        if ($this->schema->hasColumn('spk', 'plu')) {
             $completedWithPlu = $this->applyPluSetScopeOnSpk(clone $completedQuery)->count();
             $completedWithoutPlu = $this->applyPluUnsetScopeOnSpk(clone $completedQuery)->count();
         } else {
@@ -980,7 +897,7 @@ class SpkDashboardAnalytics
         $completedTodaySpk = 0;
         $overdueSpk = 0;
 
-        if (! Schema::connection('third')->hasTable('spk')) {
+        if (! $this->schema->hasTable('spk')) {
             return [
                 'date' => $dayStart->toDateString(),
                 'label' => $this->formatDayLabel($dayStart),
@@ -1003,7 +920,7 @@ class SpkDashboardAnalytics
                 ->count();
         }
 
-        if (Schema::connection('third')->hasColumn('spk', 'estimated_delivery_time')) {
+        if ($this->schema->hasColumn('spk', 'estimated_delivery_time')) {
             [$doneCase, $pendingCase] = $this->terminalProductionStatusCaseExpressions();
             $target = $this->monthScopedSpkBase()
                 ->whereNotNull('estimated_delivery_time')
@@ -1025,23 +942,10 @@ class SpkDashboardAnalytics
             $targetQty = (int) round((float) ($target->qty_total ?? 0));
         }
 
-        if (Schema::connection('third')->hasColumn('spk', 'created_date')) {
-            $createdSpk = $this->monthScopedSpkBase()
-                ->whereNotNull('created_date')
-                ->whereBetween('created_date', [
-                    $dayStart->toDateTimeString(),
-                    $dayEnd->toDateTimeString(),
-                ])
-                ->count();
-        }
-
-        $inProcessSpk = $this->applyTodayInProcessFilter(
-            $this->monthScopedSpkBase(),
-            $dayStart,
-            $dayEnd,
-        )->count();
-
-        $overdueSpk = $this->resolveOverdueCount($this->monthScopedSpkBase());
+        $monthToday = $this->resolveMonthScopedTodaySnapshot($dayStart, $dayEnd);
+        $createdSpk = $monthToday['createdSpk'];
+        $inProcessSpk = $monthToday['inProcessSpk'];
+        $overdueSpk = $monthToday['overdueSpk'];
         $needsAttentionSpk = count($this->resolveNeedsAttentionSpkIds());
 
         return [
@@ -1086,8 +990,8 @@ class SpkDashboardAnalytics
         ];
 
         if (
-            ! Schema::connection('third')->hasTable('spk')
-            || ! Schema::connection('third')->hasColumn('spk', 'estimated_delivery_time')
+            ! $this->schema->hasTable('spk')
+            || ! $this->schema->hasColumn('spk', 'estimated_delivery_time')
         ) {
             return $empty;
         }
@@ -1183,7 +1087,7 @@ class SpkDashboardAnalytics
      */
     private function resolveSpkStats(): array
     {
-        if (! Schema::connection('third')->hasTable('spk')) {
+        if (! $this->schema->hasTable('spk')) {
             return [
                 'total' => 0,
                 'draft' => 0,
@@ -1202,67 +1106,15 @@ class SpkDashboardAnalytics
 
         // Backlog status: tahun berjalan (created_date).
         $backlogBase = $this->yearScopedSpkBase();
-        $statusCounts = $this->resolveStatusCounts(clone $backlogBase);
-        $overdue = $this->resolveOverdueCount(clone $backlogBase);
+        $statusCounts = $this->resolveStatusCounts(clone $backlogBase, includeOverdueCount: true);
+        $overdue = $statusCounts['overdue'] ?? 0;
 
         // Metrik bulan: dibuat ATAU estimasi delivery di periode terpilih.
         $monthScoped = $this->monthScopedSpkBase();
-        $total = (clone $monthScoped)->count();
-
-        $goldRequirement = 0.0;
-
-        if (Schema::connection('third')->hasColumn('spk', 'gold_weight')) {
-            $goldRequirement = round(
-                (float) (clone $monthScoped)
-                    ->whereNotNull('gold_weight')
-                    ->sum('gold_weight'),
-                3,
-            );
-        }
-
-        $avgEstimatedDays = $this->nullableFloat(
-            (clone $monthScoped)
-                ->whereNotNull('work_estimated')
-                ->where('work_estimated', '>', 0)
-                ->avg('work_estimated'),
-        );
-
-        $avgLeadDays = null;
-
-        if (
-            Schema::connection('third')->hasColumn('spk', 'created_date')
-            && Schema::connection('third')->hasColumn('spk', 'modified_date')
-        ) {
-            $avgLeadDays = $this->nullableFloat(
-                (clone $monthScoped)
-                    ->where('status', 'SPKDONE')
-                    ->whereNotNull('created_date')
-                    ->whereNotNull('modified_date')
-                    ->selectRaw('AVG(TIMESTAMPDIFF(HOUR, created_date, modified_date) / 24) as avg_days')
-                    ->value('avg_days'),
-            );
-        }
-
-        $avgYieldPercent = null;
-
-        if (
-            Schema::connection('third')->hasColumn('spk', 'gold_weight')
-            && Schema::connection('third')->hasColumn('spk', 'last_weight')
-        ) {
-            $avgYieldPercent = $this->nullableFloat(
-                (clone $monthScoped)
-                    ->where('status', 'SPKDONE')
-                    ->whereNotNull('gold_weight')
-                    ->where('gold_weight', '>', 0)
-                    ->whereNotNull('last_weight')
-                    ->where('last_weight', '>', 0)
-                    ->selectRaw('AVG((last_weight / gold_weight) * 100) as avg_yield')
-                    ->value('avg_yield'),
-            );
-        }
+        $monthMetrics = $this->spkRead->monthDashboardStats($monthScoped);
 
         return [
-            'total' => $total,
+            'total' => $monthMetrics['total'],
             'draft' => $statusCounts['draft'],
             'confirmed' => $statusCounts['confirmed'],
             'inProgress' => $statusCounts['inProgress'],
@@ -1270,10 +1122,10 @@ class SpkDashboardAnalytics
             'doneRangka' => $statusCounts['doneRangka'],
             'doneBarangJadi' => $statusCounts['doneBarangJadi'],
             'overdue' => $overdue,
-            'goldRequirement' => $this->formatWeight($goldRequirement),
-            'avgLeadDays' => $avgLeadDays,
-            'avgEstimatedDays' => $avgEstimatedDays,
-            'avgYieldPercent' => $avgYieldPercent,
+            'goldRequirement' => $this->formatWeight($monthMetrics['goldRequirement']),
+            'avgLeadDays' => $monthMetrics['avgLeadDays'],
+            'avgEstimatedDays' => $monthMetrics['avgEstimatedDays'],
+            'avgYieldPercent' => $monthMetrics['avgYieldPercent'],
         ];
     }
 
@@ -1282,7 +1134,7 @@ class SpkDashboardAnalytics
      */
     private function resolveOverdueCount(Builder $query): int
     {
-        if (! Schema::connection('third')->hasColumn('spk', 'estimated_delivery_time')) {
+        if (! $this->schema->hasColumn('spk', 'estimated_delivery_time')) {
             return 0;
         }
 
@@ -1320,9 +1172,17 @@ class SpkDashboardAnalytics
      * Classify SPK into waiting-approval / Confirmed / In Progress / Done Rangka / Done Barang Jadi.
      * Draft yang belum dikirim ke produksi tidak dihitung di waiting-approval.
      *
-     * @return array{draft: int, confirmed: int, inProgress: int, done: int, doneRangka: int, doneBarangJadi: int}
+     * @return array{
+     *     draft: int,
+     *     confirmed: int,
+     *     inProgress: int,
+     *     done: int,
+     *     doneRangka: int,
+     *     doneBarangJadi: int,
+     *     overdue?: int
+     * }
      */
-    private function resolveStatusCounts(Builder $query): array
+    private function resolveStatusCounts(Builder $query, bool $includeOverdueCount = false): array
     {
         [
             'inProgress' => $inProgressExpr,
@@ -1332,6 +1192,12 @@ class SpkDashboardAnalytics
         $doneBarangJadiExpr = $this->doneBarangJadiExpression();
         $doneRangkaExpr = $this->doneRangkaExpression();
         $doneExpr = $this->doneExpression();
+        $overdueSelect = '';
+
+        if ($includeOverdueCount && $this->schema->hasColumn('spk', 'estimated_delivery_time')) {
+            $overdueCase = $this->overdueCountCaseExpression();
+            $overdueSelect = ", SUM({$overdueCase}) as overdue_count";
+        }
 
         $counts = $query
             ->selectRaw("
@@ -1358,16 +1224,105 @@ class SpkDashboardAnalytics
                     WHEN ({$confirmedExpr}) AND NOT ({$managerApprovedExpr}) THEN 1
                     ELSE 0
                 END) as draft_count
+                {$overdueSelect}
             ")
             ->first();
 
-        return [
+        $result = [
             'draft' => (int) ($counts->draft_count ?? 0),
             'confirmed' => (int) ($counts->confirmed_count ?? 0),
             'inProgress' => (int) ($counts->in_progress_count ?? 0),
             'done' => (int) ($counts->done_count ?? 0),
             'doneRangka' => (int) ($counts->done_rangka_count ?? 0),
             'doneBarangJadi' => (int) ($counts->done_barang_jadi_count ?? 0),
+        ];
+
+        if ($includeOverdueCount && $this->schema->hasColumn('spk', 'estimated_delivery_time')) {
+            $result['overdue'] = (int) ($counts->overdue_count ?? 0);
+        }
+
+        return $result;
+    }
+
+    private function overdueCountCaseExpression(): string
+    {
+        [
+            'inProgress' => $inProgressExpr,
+            'confirmed' => $confirmedExpr,
+            'managerApproved' => $managerApprovedExpr,
+        ] = $this->statusExpressions();
+        $doneExpr = $this->doneExpression();
+        $todayStart = now()->startOfDay()->toDateTimeString();
+
+        return "CASE
+            WHEN ({$doneExpr}) THEN 0
+            WHEN (
+                (({$confirmedExpr}) AND ({$managerApprovedExpr}))
+                OR (NOT ({$confirmedExpr}) AND ({$inProgressExpr}))
+            )
+            AND estimated_delivery_time IS NOT NULL
+            AND estimated_delivery_time < '{$todayStart}'
+            THEN 1
+            ELSE 0
+        END";
+    }
+
+    /**
+     * @return array{createdSpk: int, inProcessSpk: int, overdueSpk: int}
+     */
+    private function resolveMonthScopedTodaySnapshot(CarbonInterface $dayStart, CarbonInterface $dayEnd): array
+    {
+        $empty = [
+            'createdSpk' => 0,
+            'inProcessSpk' => 0,
+            'overdueSpk' => 0,
+        ];
+
+        if (! $this->schema->hasTable('spk')) {
+            return $empty;
+        }
+
+        [
+            'inProgress' => $inProgressExpr,
+            'confirmed' => $confirmedExpr,
+        ] = $this->statusExpressions();
+        $doneExpr = $this->doneExpression();
+        $dayStartSql = $dayStart->toDateTimeString();
+        $dayEndSql = $dayEnd->toDateTimeString();
+
+        $createdCase = $this->schema->hasColumn('spk', 'created_date')
+            ? "CASE WHEN created_date IS NOT NULL AND created_date BETWEEN '{$dayStartSql}' AND '{$dayEndSql}' THEN 1 ELSE 0 END"
+            : '0';
+
+        $modifiedBetween = $this->schema->hasColumn('spk', 'modified_date')
+            ? "modified_date IS NOT NULL AND modified_date BETWEEN '{$dayStartSql}' AND '{$dayEndSql}'"
+            : '0 = 1';
+
+        $inProcessCase = "CASE
+            WHEN NOT ({$doneExpr})
+            AND NOT ({$confirmedExpr})
+            AND ({$inProgressExpr})
+            AND ({$modifiedBetween})
+            THEN 1
+            ELSE 0
+        END";
+
+        $overdueCase = $this->schema->hasColumn('spk', 'estimated_delivery_time')
+            ? $this->overdueCountCaseExpression()
+            : '0';
+
+        $row = $this->monthScopedSpkBase()
+            ->selectRaw("
+                SUM({$createdCase}) as created_count,
+                SUM({$inProcessCase}) as in_process_count,
+                SUM({$overdueCase}) as overdue_count
+            ")
+            ->first();
+
+        return [
+            'createdSpk' => (int) ($row->created_count ?? 0),
+            'inProcessSpk' => (int) ($row->in_process_count ?? 0),
+            'overdueSpk' => (int) ($row->overdue_count ?? 0),
         ];
     }
 
@@ -1392,7 +1347,7 @@ class SpkDashboardAnalytics
             'doneBarangJadi' => [],
         ];
 
-        if (! Schema::connection('third')->hasTable('spk')) {
+        if (! $this->schema->hasTable('spk')) {
             return $empty;
         }
 
@@ -1470,7 +1425,7 @@ class SpkDashboardAnalytics
             'todayCompleted' => [],
         ];
 
-        if (! Schema::connection('third')->hasTable('spk')) {
+        if (! $this->schema->hasTable('spk')) {
             return $empty;
         }
 
@@ -1531,7 +1486,7 @@ class SpkDashboardAnalytics
                     $dayStart->toDateTimeString(),
                     $dayEnd->toDateTimeString(),
                 ]),
-            'todayCreated' => Schema::connection('third')->hasColumn('spk', 'created_date')
+            'todayCreated' => $this->schema->hasColumn('spk', 'created_date')
                 ? $query
                     ->whereNotNull('created_date')
                     ->whereBetween('created_date', [
@@ -1567,7 +1522,7 @@ class SpkDashboardAnalytics
             ->whereRaw("NOT ({$confirmedExpr})")
             ->whereRaw("({$inProgressExpr})");
 
-        if (Schema::connection('third')->hasColumn('spk', 'modified_date')) {
+        if ($this->schema->hasColumn('spk', 'modified_date')) {
             $query
                 ->whereNotNull('modified_date')
                 ->whereBetween('modified_date', [
@@ -1584,46 +1539,7 @@ class SpkDashboardAnalytics
      */
     private function spkListSelectColumns(): array
     {
-        $columns = [
-            'row_id',
-            'spk_no',
-            'spk_type',
-            'customer_name',
-            'item_name',
-            'order_date',
-            'estimated_delivery_time',
-            'last_process',
-        ];
-
-        if (Schema::connection('third')->hasColumn('spk', 'status')) {
-            $columns[] = 'status';
-        }
-
-        if (Schema::connection('third')->hasColumn('spk', 'is_inprocess')) {
-            $columns[] = 'is_inprocess';
-        }
-
-        if (Schema::connection('third')->hasColumn('spk', 'request_order_no')) {
-            $columns[] = 'request_order_no';
-        }
-
-        if (Schema::connection('third')->hasColumn('spk', 'created_date')) {
-            $columns[] = 'created_date';
-        }
-
-        if (Schema::connection('third')->hasColumn('spk', 'description')) {
-            $columns[] = 'description';
-        }
-
-        if (Schema::connection('third')->hasColumn('spk', 'sku_id')) {
-            $columns[] = 'sku_id';
-        }
-
-        if (Schema::connection('third')->hasColumn('spk', 'category_prefix_id')) {
-            $columns[] = 'category_prefix_id';
-        }
-
-        return $columns;
+        return $this->spkRead->listSelectColumns();
     }
 
     /**
@@ -1654,7 +1570,7 @@ class SpkDashboardAnalytics
             ->all();
         $orderTypeLabels = $this->resolveOrderTypeLabels($rows);
         $typeSkuMeta = $this->resolveTypeSkuMeta($rows);
-        $doneKinds = self::completedProductionKinds(
+        $doneKinds = $this->completions->completedProductionKinds(
             $rows
                 ->map(fn (object $row): int => (int) ($row->row_id ?? 0))
                 ->filter(fn (int $id): bool => $id > 0)
@@ -1662,7 +1578,7 @@ class SpkDashboardAnalytics
                 ->all(),
         );
         $processMapper = new SpkProcessMapper;
-        $slaResolver = new SpkProcessSlaResolver($processMapper);
+        $slaResolver = $this->processSla;
         $today = now()->startOfDay();
 
         return $rows->map(function (object $row) use (
@@ -1781,19 +1697,47 @@ class SpkDashboardAnalytics
             ->values()
             ->all();
 
-        $skus = $skuIds === []
-            ? collect()
-            : SkuMaster::query()
-                ->whereIn('id', $skuIds)
-                ->get(['id', 'sku_code'])
-                ->keyBy('id');
+        $missingSkuIds = array_values(array_filter(
+            $skuIds,
+            fn (int $id): bool => ! array_key_exists($id, $this->skuMasterCache),
+        ));
 
-        $prefixes = $prefixIds === []
-            ? collect()
-            : SkuPrefixCategory::query()
-                ->whereIn('id', $prefixIds)
-                ->get(['id', 'prefix'])
-                ->keyBy('id');
+        if ($missingSkuIds !== []) {
+            foreach (SkuMaster::query()
+                ->whereIn('id', $missingSkuIds)
+                ->get(['id', 'sku_code']) as $sku) {
+                $this->skuMasterCache[(int) $sku->id] = $sku;
+            }
+        }
+
+        $missingPrefixIds = array_values(array_filter(
+            $prefixIds,
+            fn (int $id): bool => ! array_key_exists($id, $this->skuPrefixCache),
+        ));
+
+        if ($missingPrefixIds !== []) {
+            foreach (SkuPrefixCategory::query()
+                ->whereIn('id', $missingPrefixIds)
+                ->get(['id', 'prefix']) as $prefix) {
+                $this->skuPrefixCache[(int) $prefix->id] = $prefix;
+            }
+        }
+
+        $skus = collect();
+
+        foreach ($skuIds as $skuId) {
+            if (array_key_exists($skuId, $this->skuMasterCache)) {
+                $skus->put($skuId, $this->skuMasterCache[$skuId]);
+            }
+        }
+
+        $prefixes = collect();
+
+        foreach ($prefixIds as $prefixId) {
+            if (array_key_exists($prefixId, $this->skuPrefixCache)) {
+                $prefixes->put($prefixId, $this->skuPrefixCache[$prefixId]);
+            }
+        }
 
         /** @var array<int, array{typeSkuLabel: string|null, itemDescription: string|null, skuAssigned: bool, description: string}> $meta */
         $meta = [];
@@ -1935,36 +1879,55 @@ class SpkDashboardAnalytics
         }
 
         $mapper = new SpkProcessMapper;
-        /** @var array<int, string> $datesBySpkId */
-        $datesBySpkId = [];
 
-        $groups = $rows
-            ->filter(fn (object $row): bool => filled($row->last_process ?? null) && filled($row->row_id ?? null))
-            ->groupBy(fn (object $row): string => trim((string) $row->last_process));
-
-        foreach ($groups as $lastProcess => $groupRows) {
-            $tables = $mapper->tablesForLastProcess((string) $lastProcess);
-
-            if ($tables === []) {
-                continue;
+        $pendingRows = $rows->filter(function (object $row): bool {
+            if (! filled($row->last_process ?? null) || ! filled($row->row_id ?? null)) {
+                return false;
             }
 
-            /** @var list<int> $spkIds */
-            $spkIds = $groupRows
-                ->map(fn (object $row): int => (int) $row->row_id)
-                ->unique()
-                ->values()
-                ->all();
+            return ! array_key_exists((int) $row->row_id, $this->lastProcessDateCache);
+        });
 
-            foreach ($tables as $table) {
-                foreach ($this->fetchLatestProcessDates($table, $spkIds) as $spkId => $processDate) {
-                    $existing = $datesBySpkId[$spkId] ?? null;
+        if ($pendingRows->isNotEmpty()) {
+            $groups = $pendingRows->groupBy(fn (object $row): string => trim((string) $row->last_process));
 
-                    if ($existing === null || Carbon::parse($processDate)->gt(Carbon::parse($existing))) {
-                        $datesBySpkId[$spkId] = (string) $processDate;
+            foreach ($groups as $lastProcess => $groupRows) {
+                $tables = $mapper->tablesForLastProcess((string) $lastProcess);
+
+                if ($tables === []) {
+                    continue;
+                }
+
+                /** @var list<int> $spkIds */
+                $spkIds = $groupRows
+                    ->map(fn (object $row): int => (int) $row->row_id)
+                    ->unique()
+                    ->values()
+                    ->all();
+
+                foreach ($tables as $table) {
+                    foreach ($this->fetchLatestProcessDates($table, $spkIds) as $spkId => $processDate) {
+                        $existing = $this->lastProcessDateCache[$spkId] ?? null;
+
+                        if ($existing === null || Carbon::parse($processDate)->gt(Carbon::parse($existing))) {
+                            $this->lastProcessDateCache[$spkId] = (string) $processDate;
+                        }
                     }
                 }
             }
+        }
+
+        /** @var array<int, string> $datesBySpkId */
+        $datesBySpkId = [];
+
+        foreach ($rows as $row) {
+            $spkId = (int) ($row->row_id ?? 0);
+
+            if ($spkId <= 0 || ! array_key_exists($spkId, $this->lastProcessDateCache)) {
+                continue;
+            }
+
+            $datesBySpkId[$spkId] = $this->lastProcessDateCache[$spkId];
         }
 
         return collect($datesBySpkId)
@@ -1978,64 +1941,7 @@ class SpkDashboardAnalytics
      */
     private function fetchLatestProcessDates(string $table, array $spkIds): array
     {
-        if (
-            $spkIds === []
-            || ! Schema::connection('third')->hasTable($table)
-            || ! Schema::connection('third')->hasColumn($table, 'spk_id')
-        ) {
-            return [];
-        }
-
-        $dateExpression = $this->processDateExpression($table);
-
-        if ($dateExpression === null) {
-            return [];
-        }
-
-        $query = DB::connection('third')
-            ->table($table)
-            ->whereIn('spk_id', $spkIds)
-            ->selectRaw("spk_id, MAX({$dateExpression}) as process_date")
-            ->groupBy('spk_id');
-
-        if (Schema::connection('third')->hasColumn($table, 'is_deleted')) {
-            $query->where(function (Builder $builder): void {
-                $builder->whereNull('is_deleted')
-                    ->orWhere('is_deleted', 0);
-            });
-        }
-
-        return $query
-            ->pluck('process_date', 'spk_id')
-            ->filter(fn (mixed $date): bool => filled($date))
-            ->map(fn (mixed $date): string => (string) $date)
-            ->all();
-    }
-
-    private function processDateExpression(string $table): ?string
-    {
-        $candidates = [
-            'send_craftsman_date',
-            'date_to',
-            'trans_date',
-            'received_craftsman_date',
-            'created_date',
-        ];
-
-        $columns = array_values(array_filter(
-            $candidates,
-            fn (string $column): bool => Schema::connection('third')->hasColumn($table, $column),
-        ));
-
-        if ($columns === []) {
-            return null;
-        }
-
-        if (count($columns) === 1) {
-            return $columns[0];
-        }
-
-        return 'COALESCE('.implode(', ', $columns).')';
+        return $this->processDates->latestDatesForSpks($table, $spkIds);
     }
 
     /**
@@ -2050,12 +1956,12 @@ class SpkDashboardAnalytics
             ->map(fn (string $type): string => "'{$type}'")
             ->implode(', ');
 
-        if (Schema::connection('third')->hasTable('polishfinishedgood')) {
+        if ($this->schema->hasTable('polishfinishedgood')) {
             $statuses = collect(self::POLES_CHROME_DONE_STATUSES)
                 ->map(fn (string $status): string => "'{$status}'")
                 ->implode(', ');
 
-            $deleted = Schema::connection('third')->hasColumn('polishfinishedgood', 'is_deleted')
+            $deleted = $this->schema->hasColumn('polishfinishedgood', 'is_deleted')
                 ? 'AND COALESCE(pfg.is_deleted, 0) = 0'
                 : '';
 
@@ -2081,12 +1987,12 @@ class SpkDashboardAnalytics
             )";
         }
 
-        if (Schema::connection('third')->hasTable('finishinghandmade')) {
+        if ($this->schema->hasTable('finishinghandmade')) {
             $refStatuses = collect(self::FINISHING_REF_DONE_STATUSES)
                 ->map(fn (string $status): string => "'{$status}'")
                 ->implode(', ');
 
-            $deleted = Schema::connection('third')->hasColumn('finishinghandmade', 'is_deleted')
+            $deleted = $this->schema->hasColumn('finishinghandmade', 'is_deleted')
                 ? 'AND COALESCE(fhm.is_deleted, 0) = 0'
                 : '';
 
@@ -2101,14 +2007,14 @@ class SpkDashboardAnalytics
         }
 
         if (
-            Schema::connection('third')->hasTable('polishframe')
-            && Schema::connection('third')->hasColumn('spk', 'last_process')
+            $this->schema->hasTable('polishframe')
+            && $this->schema->hasColumn('spk', 'last_process')
         ) {
             $rangkaStatuses = collect(self::POLES_RANGKA_DONE_STATUSES)
                 ->map(fn (string $status): string => "'{$status}'")
                 ->implode(', ');
 
-            $pfDeleted = Schema::connection('third')->hasColumn('polishframe', 'is_deleted')
+            $pfDeleted = $this->schema->hasColumn('polishframe', 'is_deleted')
                 ? 'AND COALESCE(pf_track.is_deleted, 0) = 0'
                 : '';
 
@@ -2116,12 +2022,12 @@ class SpkDashboardAnalytics
                 "UPPER(TRIM(COALESCE(spk.last_process, ''))) = 'PASANG BATU'",
             ];
 
-            if (Schema::connection('third')->hasTable('diamondmounting')) {
+            if ($this->schema->hasTable('diamondmounting')) {
                 $pasangBatuStatuses = collect(self::PASANG_BATU_DONE_STATUSES)
                     ->map(fn (string $status): string => "'{$status}'")
                     ->implode(', ');
 
-                $dmDeleted = Schema::connection('third')->hasColumn('diamondmounting', 'is_deleted')
+                $dmDeleted = $this->schema->hasColumn('diamondmounting', 'is_deleted')
                     ? 'AND COALESCE(dm_track.is_deleted, 0) = 0'
                     : '';
 
@@ -2160,7 +2066,7 @@ class SpkDashboardAnalytics
      */
     private function doneRangkaExpression(): string
     {
-        if (! Schema::connection('third')->hasTable('polishframe')) {
+        if (! $this->schema->hasTable('polishframe')) {
             return '0';
         }
 
@@ -2168,7 +2074,7 @@ class SpkDashboardAnalytics
             ->map(fn (string $status): string => "'{$status}'")
             ->implode(', ');
 
-        $deleted = Schema::connection('third')->hasColumn('polishframe', 'is_deleted')
+        $deleted = $this->schema->hasColumn('polishframe', 'is_deleted')
             ? 'AND COALESCE(pf.is_deleted, 0) = 0'
             : '';
 
@@ -2192,7 +2098,7 @@ class SpkDashboardAnalytics
         $parts = [];
 
         foreach (self::PASANG_BATU_OR_POLES_CHROME_TABLES as $table) {
-            if (! Schema::connection('third')->hasTable($table)) {
+            if (! $this->schema->hasTable($table)) {
                 continue;
             }
 
@@ -2203,7 +2109,7 @@ class SpkDashboardAnalytics
                 default => 'proc',
             };
 
-            $deleted = Schema::connection('third')->hasColumn($table, 'is_deleted')
+            $deleted = $this->schema->hasColumn($table, 'is_deleted')
                 ? "AND COALESCE({$alias}.is_deleted, 0) = 0"
                 : '';
 
@@ -2303,9 +2209,9 @@ class SpkDashboardAnalytics
      */
     private function statusExpressions(): array
     {
-        $hasLastProcess = Schema::connection('third')->hasColumn('spk', 'last_process');
-        $hasInProcess = Schema::connection('third')->hasColumn('spk', 'is_inprocess');
-        $hasStatus = Schema::connection('third')->hasColumn('spk', 'status');
+        $hasLastProcess = $this->schema->hasColumn('spk', 'last_process');
+        $hasInProcess = $this->schema->hasColumn('spk', 'is_inprocess');
+        $hasStatus = $this->schema->hasColumn('spk', 'status');
 
         $confirmedParts = [];
 
@@ -2356,11 +2262,11 @@ class SpkDashboardAnalytics
     private function managerApprovedExpression(): string
     {
         if (
-            ! Schema::connection('third')->hasTable('sysapproval')
-            || ! Schema::connection('third')->hasColumn('sysapproval', 'doc_id')
-            || ! Schema::connection('third')->hasColumn('sysapproval', 'doc_name')
-            || ! Schema::connection('third')->hasColumn('sysapproval', 'approve')
-            || ! Schema::connection('third')->hasColumn('sysapproval', 'status')
+            ! $this->schema->hasTable('sysapproval')
+            || ! $this->schema->hasColumn('sysapproval', 'doc_id')
+            || ! $this->schema->hasColumn('sysapproval', 'doc_name')
+            || ! $this->schema->hasColumn('sysapproval', 'approve')
+            || ! $this->schema->hasColumn('sysapproval', 'status')
         ) {
             return '0';
         }
@@ -2371,7 +2277,7 @@ class SpkDashboardAnalytics
 
         $deleted = '';
 
-        if (Schema::connection('third')->hasColumn('sysapproval', 'is_deleted')) {
+        if ($this->schema->hasColumn('sysapproval', 'is_deleted')) {
             $deleted = 'AND (a.is_deleted IS NULL OR a.is_deleted = 0)';
         }
 
@@ -2401,8 +2307,8 @@ class SpkDashboardAnalytics
         $emptyDays = $this->buildEmptyPlanningDays();
 
         if (
-            ! Schema::connection('third')->hasTable('spk')
-            || ! Schema::connection('third')->hasColumn('spk', 'estimated_delivery_time')
+            ! $this->schema->hasTable('spk')
+            || ! $this->schema->hasColumn('spk', 'estimated_delivery_time')
         ) {
             return [
                 'doneTotal' => 0,
@@ -2479,8 +2385,8 @@ class SpkDashboardAnalytics
         }
 
         if (
-            ! Schema::connection('third')->hasTable('spk')
-            || ! Schema::connection('third')->hasColumn('spk', 'created_date')
+            ! $this->schema->hasTable('spk')
+            || ! $this->schema->hasColumn('spk', 'created_date')
         ) {
             return [
                 'total' => 0,
@@ -2566,22 +2472,26 @@ class SpkDashboardAnalytics
         ];
 
         if (
-            ! Schema::connection('third')->hasTable('spk')
-            || ! Schema::connection('third')->hasColumn('spk', 'estimated_delivery_time')
+            ! $this->schema->hasTable('spk')
+            || ! $this->schema->hasColumn('spk', 'estimated_delivery_time')
         ) {
             return $empty;
         }
 
         $base = $this->planningBaseQuery();
 
-        $spkCount = (clone $base)->count();
-        $qtyTotal = (int) round((float) (clone $base)->sum(DB::raw('COALESCE(qty, 1)')));
-        $clustered = $this->planningItemMatrix(clone $base, 12);
+        $totals = (clone $base)
+            ->selectRaw('COUNT(*) as spk_count, SUM(COALESCE(qty, 1)) as qty_total')
+            ->first();
+
+        $spkCount = (int) ($totals->spk_count ?? 0);
+        $qtyTotal = (int) round((float) ($totals->qty_total ?? 0));
+        [$byItem, $clustered] = $this->planningTipeItemBreakdown(clone $base, 12);
 
         return [
             'spkCount' => $spkCount,
             'qtyTotal' => $qtyTotal,
-            'byItem' => $this->aggregateTipeItemDistribution(clone $base, 12),
+            'byItem' => $byItem,
             'byType' => $this->forecastDistribution((clone $base), 'spk_type', 10),
             'types' => $clustered['types'],
             'byItemType' => $clustered['rows'],
@@ -2589,20 +2499,25 @@ class SpkDashboardAnalytics
     }
 
     /**
-     * Matriks planning: item (baris) × Estimasi/Realisasi (kolom).
+     * Satu query grup prefix: byItem (distribusi) + matriks Estimasi/Realisasi.
      *
      * @return array{
-     *     types: list<string>,
-     *     rows: list<array{item: string, total: int, values: array<string, int>}>
+     *     0: list<array{label: string, count: int, qty: int, percent: string}>,
+     *     1: array{
+     *         types: list<string>,
+     *         rows: list<array{item: string, total: int, values: array<string, int>}>
+     *     }
      * }
      */
-    private function planningItemMatrix(Builder $base, int $itemLimit): array
+    private function planningTipeItemBreakdown(Builder $base, int $itemLimit): array
     {
+        $emptyMatrix = [
+            'types' => [],
+            'rows' => [],
+        ];
+
         if (! $this->spkHasCategoryPrefixColumn()) {
-            return [
-                'types' => [],
-                'rows' => [],
-            ];
+            return [[], $emptyMatrix];
         }
 
         $groupExpr = $this->tipeItemPrefixIdGroupExpression();
@@ -2612,12 +2527,20 @@ class SpkDashboardAnalytics
             ->selectRaw("
                 {$groupExpr} as prefix_group,
                 COUNT(*) as estimasi_count,
-                SUM(CASE WHEN ({$doneExpr}) THEN 1 ELSE 0 END) as realisasi_count
+                SUM(CASE WHEN ({$doneExpr}) THEN 1 ELSE 0 END) as realisasi_count,
+                SUM(COALESCE(qty, 1)) as aggregate_qty
             ")
             ->groupByRaw($groupExpr)
             ->orderByDesc('estimasi_count')
             ->limit($itemLimit)
             ->get();
+
+        if ($rows->isEmpty()) {
+            return [[], [
+                'types' => ['Estimasi', 'Realisasi'],
+                'rows' => [],
+            ]];
+        }
 
         $types = ['Estimasi', 'Realisasi'];
 
@@ -2627,8 +2550,24 @@ class SpkDashboardAnalytics
             ->values()
             ->all();
         $labels = $this->resolveTipeItemLabels($prefixIds);
+        $total = (int) $rows->sum('estimasi_count');
 
-        $normalized = $rows->map(function (object $row) use ($types, $labels): array {
+        $byItem = $rows->map(function (object $row) use ($labels, $total): array {
+            $prefixGroup = (int) $row->prefix_group;
+            $count = (int) $row->estimasi_count;
+            $label = $labels[$prefixGroup] ?? ($prefixGroup > 0 ? "Tipe Item #{$prefixGroup}" : 'Custom');
+
+            return [
+                'label' => $label,
+                'count' => $count,
+                'qty' => (int) round((float) $row->aggregate_qty),
+                'percent' => $total > 0
+                    ? number_format(($count / $total) * 100, 1, '.', '')
+                    : '0.0',
+            ];
+        })->values()->all();
+
+        $matrixRows = $rows->map(function (object $row) use ($types, $labels): array {
             $prefixGroup = (int) $row->prefix_group;
             $estimasi = (int) $row->estimasi_count;
             $realisasi = (int) $row->realisasi_count;
@@ -2644,10 +2583,10 @@ class SpkDashboardAnalytics
             ];
         })->values()->all();
 
-        return [
+        return [$byItem, [
             'types' => $types,
-            'rows' => $normalized,
-        ];
+            'rows' => $matrixRows,
+        ]];
     }
 
     /**
@@ -2670,7 +2609,7 @@ class SpkDashboardAnalytics
 
         if (
             ! in_array($column, $allowed, true)
-            || ! Schema::connection('third')->hasColumn('spk', $column)
+            || ! $this->schema->hasColumn('spk', $column)
         ) {
             return [];
         }
@@ -2709,7 +2648,7 @@ class SpkDashboardAnalytics
      */
     private function resolveItemDistribution(int $limit): array
     {
-        if (! Schema::connection('third')->hasTable('spk')) {
+        if (! $this->schema->hasTable('spk')) {
             return [];
         }
 
@@ -2771,8 +2710,8 @@ class SpkDashboardAnalytics
 
     private function spkHasCategoryPrefixColumn(): bool
     {
-        return Schema::connection('third')->hasTable('spk')
-            && Schema::connection('third')->hasColumn('spk', 'category_prefix_id');
+        return $this->schema->hasTable('spk')
+            && $this->schema->hasColumn('spk', 'category_prefix_id');
     }
 
     private function tipeItemPrefixIdGroupExpression(): string
@@ -2792,34 +2731,42 @@ class SpkDashboardAnalytics
         /** @var array<int, string> $labels */
         $labels = [];
 
+        $realIds = [];
+
         foreach ($prefixIds as $prefixId) {
             $id = (int) $prefixId;
 
             if ($id <= 0) {
                 $labels[$id] = 'Custom';
+
+                continue;
+            }
+
+            if (array_key_exists($id, $this->tipeItemLabelCache)) {
+                $labels[$id] = $this->tipeItemLabelCache[$id];
+            } else {
+                $realIds[] = $id;
             }
         }
 
-        $realIds = array_values(array_filter(
-            $prefixIds,
-            fn (int $id): bool => $id > 0,
-        ));
+        if ($realIds !== []) {
+            $categories = SkuPrefixCategory::query()
+                ->whereIn('id', $realIds)
+                ->get(['id', 'category', 'prefix']);
 
-        if ($realIds === []) {
-            return $labels;
-        }
+            foreach ($categories as $category) {
+                $label = $category->chartLabel();
+                $id = (int) $category->id;
+                $this->tipeItemLabelCache[$id] = $label;
+                $labels[$id] = $label;
+            }
 
-        $categories = SkuPrefixCategory::query()
-            ->whereIn('id', $realIds)
-            ->get(['id', 'category', 'prefix']);
-
-        foreach ($categories as $category) {
-            $labels[(int) $category->id] = $category->chartLabel();
-        }
-
-        foreach ($realIds as $id) {
-            if (! array_key_exists($id, $labels)) {
-                $labels[$id] = "Tipe Item #{$id}";
+            foreach ($realIds as $id) {
+                if (! array_key_exists($id, $labels)) {
+                    $fallback = "Tipe Item #{$id}";
+                    $this->tipeItemLabelCache[$id] = $fallback;
+                    $labels[$id] = $fallback;
+                }
             }
         }
 
@@ -2876,7 +2823,7 @@ class SpkDashboardAnalytics
             'forecast' => [],
         ];
 
-        if (! Schema::connection('third')->hasTable('spk')) {
+        if (! $this->schema->hasTable('spk')) {
             return $empty;
         }
 
@@ -2919,7 +2866,7 @@ class SpkDashboardAnalytics
                 ->whereNotNull('spk_type')
                 ->where('spk_type', '!=', ''),
             'itemDistribution' => $this->monthProductionCompletedSpkBase(),
-            'forecast' => Schema::connection('third')->hasColumn('spk', 'estimated_delivery_time')
+            'forecast' => $this->schema->hasColumn('spk', 'estimated_delivery_time')
                 ? $this->planningBaseQuery()
                 : $this->spkBase()->whereRaw('0'),
             default => $this->spkBase()->whereRaw('0'),
@@ -2945,8 +2892,8 @@ class SpkDashboardAnalytics
         }
 
         if (
-            ! Schema::connection('third')->hasTable('spk')
-            || ! Schema::connection('third')->hasColumn('spk', 'last_process')
+            ! $this->schema->hasTable('spk')
+            || ! $this->schema->hasColumn('spk', 'last_process')
         ) {
             return $this->bottleneckSpkRows = collect();
         }
@@ -2967,7 +2914,7 @@ class SpkDashboardAnalytics
 
         $processDates = $this->resolveLastProcessDates($rows, 'Y-m-d H:i:s');
         $mapper = new SpkProcessMapper;
-        $slaResolver = new SpkProcessSlaResolver($mapper);
+        $slaResolver = $this->processSla;
         $today = now()->startOfDay();
         $matched = collect();
 
@@ -3015,8 +2962,8 @@ class SpkDashboardAnalytics
         }
 
         if (
-            ! Schema::connection('third')->hasTable('spk')
-            || ! Schema::connection('third')->hasColumn('spk', 'last_process')
+            ! $this->schema->hasTable('spk')
+            || ! $this->schema->hasColumn('spk', 'last_process')
         ) {
             return $this->needsAttentionSpkIds = [];
         }
@@ -3037,7 +2984,7 @@ class SpkDashboardAnalytics
 
         $processDates = $this->resolveLastProcessDates($rows, 'Y-m-d H:i:s');
         $mapper = new SpkProcessMapper;
-        $slaResolver = new SpkProcessSlaResolver($mapper);
+        $slaResolver = $this->processSla;
         $today = now()->startOfDay();
         $ids = [];
 
@@ -3087,8 +3034,8 @@ class SpkDashboardAnalytics
     private function resolveShopFloorWipByProcess(): array
     {
         if (
-            ! Schema::connection('third')->hasTable('spk')
-            || ! Schema::connection('third')->hasColumn('spk', 'last_process')
+            ! $this->schema->hasTable('spk')
+            || ! $this->schema->hasColumn('spk', 'last_process')
         ) {
             return [];
         }
@@ -3121,7 +3068,7 @@ class SpkDashboardAnalytics
 
     private function resolveShopFloorOverdueWipCount(): int
     {
-        if (! Schema::connection('third')->hasTable('spk')) {
+        if (! $this->schema->hasTable('spk')) {
             return 0;
         }
 
@@ -3130,7 +3077,7 @@ class SpkDashboardAnalytics
 
     private function resolveShopFloorCompletedThisMonth(): int
     {
-        if (! Schema::connection('third')->hasTable('spk')) {
+        if (! $this->schema->hasTable('spk')) {
             return 0;
         }
 
@@ -3157,8 +3104,8 @@ class SpkDashboardAnalytics
         ];
 
         if (
-            ! Schema::connection('third')->hasTable('spk')
-            || ! Schema::connection('third')->hasColumn('spk', 'last_process')
+            ! $this->schema->hasTable('spk')
+            || ! $this->schema->hasColumn('spk', 'last_process')
         ) {
             return [
                 'avgAgeDays' => null,
@@ -3299,8 +3246,8 @@ class SpkDashboardAnalytics
 
         if (
             ! in_array($column, $allowed, true)
-            || ! Schema::connection('third')->hasTable('spk')
-            || ! Schema::connection('third')->hasColumn('spk', $column)
+            || ! $this->schema->hasTable('spk')
+            || ! $this->schema->hasColumn('spk', $column)
         ) {
             return [];
         }
@@ -3339,8 +3286,12 @@ class SpkDashboardAnalytics
      *     nokCount: int
      * }
      */
-    private function resolveShrinkAnalytics(): array
+    public function resolveShrinkAnalytics(bool $includeByProcess = true): array
     {
+        if (! $includeByProcess) {
+            return $this->resolveShrinkSummaryWithoutProcessDetail();
+        }
+
         /** @var list<array{table: string, label: string, shrink_column: string, date_column: string}> $sources */
         $sources = config('spk_processes.shrink_sources', []);
         $byProcess = [];
@@ -3349,84 +3300,28 @@ class SpkDashboardAnalytics
         $nokCount = 0;
 
         foreach ($sources as $source) {
-            $table = $source['table'];
+            $row = $this->resolveShrinkSourceAggregates($source);
 
-            if (! Schema::connection('third')->hasTable($table)) {
+            if ($row === null) {
                 continue;
             }
 
-            $query = DB::connection('third')->table($table);
+            $okCount += $row['okCount'];
+            $nokCount += $row['nokCount'];
 
-            if (Schema::connection('third')->hasColumn($table, 'is_deleted')) {
-                $query->where('is_deleted', 0);
-            }
-
-            $this->applyProcessPeriodFilter($query, $table, $source['date_column']);
-
-            if ($source['shrink_column'] === 'computed_mounting') {
-                $stats = $query
-                    ->selectRaw('COUNT(*) as record_count, SUM(COALESCE(total_weigth_frame_diamond, 0) - COALESCE(weight_finish_goods, 0)) as total_shrink, AVG(CASE WHEN COALESCE(total_weigth_frame_diamond, 0) > 0 THEN ((COALESCE(total_weigth_frame_diamond, 0) - COALESCE(weight_finish_goods, 0)) / total_weigth_frame_diamond) * 100 ELSE NULL END) as avg_percent')
-                    ->first();
-            } else {
-                $column = $source['shrink_column'];
-
-                if (! Schema::connection('third')->hasColumn($table, $column)) {
-                    continue;
-                }
-
-                $hasStart = Schema::connection('third')->hasColumn($table, 'start_weight');
-                $avgExpr = $hasStart
-                    ? "AVG(CASE WHEN COALESCE(start_weight, 0) > 0 THEN ({$column} / start_weight) * 100 ELSE NULL END)"
-                    : 'NULL';
-
-                $stats = $query
-                    ->whereNotNull($column)
-                    ->selectRaw("COUNT(*) as record_count, SUM({$column}) as total_shrink, {$avgExpr} as avg_percent")
-                    ->first();
-            }
-
-            $processShrink = round((float) ($stats->total_shrink ?? 0), 3);
-            $recordCount = (int) ($stats->record_count ?? 0);
-            $avgPercent = $this->nullableFloat($stats->avg_percent ?? null);
-            $processNok = null;
-
-            if (
-                $table === 'finishinghandmade'
-                && Schema::connection('third')->hasColumn($table, 'shrink_tolerance')
-                && Schema::connection('third')->hasColumn($table, 'start_weight')
-            ) {
-                $toleranceQuery = DB::connection('third')
-                    ->table($table)
-                    ->where('is_deleted', 0)
-                    ->whereNotNull('shrink')
-                    ->whereNotNull('shrink_tolerance')
-                    ->whereNotNull('start_weight')
-                    ->where('start_weight', '>', 0);
-
-                $this->applyProcessPeriodFilter($toleranceQuery, $table, $source['date_column']);
-
-                $toleranceStats = $toleranceQuery
-                    ->selectRaw('SUM(CASE WHEN ABS((shrink / start_weight) * 100) <= ABS(shrink_tolerance) + 0.005 THEN 1 ELSE 0 END) as ok_count, SUM(CASE WHEN ABS((shrink / start_weight) * 100) > ABS(shrink_tolerance) + 0.005 THEN 1 ELSE 0 END) as nok_count')
-                    ->first();
-
-                $okCount += (int) ($toleranceStats->ok_count ?? 0);
-                $nokCount += (int) ($toleranceStats->nok_count ?? 0);
-                $processNok = (int) ($toleranceStats->nok_count ?? 0);
-            }
-
-            if ($recordCount === 0 && abs($processShrink) < 0.0005) {
+            if ($row['recordCount'] === 0 && abs($row['processShrink']) < 0.0005) {
                 continue;
             }
 
-            $totalShrink += $processShrink;
+            $totalShrink += $row['processShrink'];
             $byProcess[] = [
                 'process' => $source['label'],
-                'totalShrink' => $this->formatWeight($processShrink),
-                'recordCount' => $recordCount,
-                'avgPercent' => $avgPercent !== null
-                    ? number_format($avgPercent, 2, '.', '')
+                'totalShrink' => $this->formatWeight($row['processShrink']),
+                'recordCount' => $row['recordCount'],
+                'avgPercent' => $row['avgPercent'] !== null
+                    ? number_format($row['avgPercent'], 2, '.', '')
                     : null,
-                'nokCount' => $processNok,
+                'nokCount' => $row['processNok'],
             ];
         }
 
@@ -3436,6 +3331,206 @@ class SpkDashboardAnalytics
             'okCount' => $okCount,
             'nokCount' => $nokCount,
         ];
+    }
+
+    /**
+     * @return array{
+     *     byProcess: list<array{process: string, totalShrink: string, recordCount: int, avgPercent: string|null, nokCount: int|null}>,
+     *     totalShrink: string,
+     *     okCount: int,
+     *     nokCount: int
+     * }
+     */
+    private function resolveShrinkSummaryWithoutProcessDetail(): array
+    {
+        $finishing = $this->resolveFinishingHandmadeShrinkAggregates();
+        $otherTotal = $this->resolveShrinkWeightFromOtherProcessTables();
+        $totalShrink = round($finishing['processShrink'] + $otherTotal, 3);
+
+        return [
+            'byProcess' => [],
+            'totalShrink' => $this->formatWeight($totalShrink),
+            'okCount' => $finishing['okCount'],
+            'nokCount' => $finishing['nokCount'],
+        ];
+    }
+
+    /**
+     * @param  array{table: string, label: string, shrink_column: string, date_column: string}  $source
+     * @return array{
+     *     processShrink: float,
+     *     recordCount: int,
+     *     avgPercent: float|null,
+     *     okCount: int,
+     *     nokCount: int,
+     *     processNok: int|null
+     * }|null
+     */
+    private function resolveShrinkSourceAggregates(array $source): ?array
+    {
+        $table = $source['table'];
+
+        if (! $this->schema->hasTable($table)) {
+            return null;
+        }
+
+        if ($table === 'finishinghandmade') {
+            $finishing = $this->resolveFinishingHandmadeShrinkAggregates();
+
+            return [
+                'processShrink' => $finishing['processShrink'],
+                'recordCount' => $finishing['recordCount'],
+                'avgPercent' => $finishing['avgPercent'],
+                'okCount' => $finishing['okCount'],
+                'nokCount' => $finishing['nokCount'],
+                'processNok' => $this->schema->hasColumn('finishinghandmade', 'shrink_tolerance')
+                    ? $finishing['nokCount']
+                    : null,
+            ];
+        }
+
+        $query = DB::connection('third')->table($table);
+
+        if ($this->schema->hasColumn($table, 'is_deleted')) {
+            $query->where('is_deleted', 0);
+        }
+
+        $this->applyProcessPeriodFilter($query, $table, $source['date_column']);
+
+        if ($source['shrink_column'] === 'computed_mounting') {
+            $stats = $query
+                ->selectRaw('COUNT(*) as record_count, SUM(COALESCE(total_weigth_frame_diamond, 0) - COALESCE(weight_finish_goods, 0)) as total_shrink, AVG(CASE WHEN COALESCE(total_weigth_frame_diamond, 0) > 0 THEN ((COALESCE(total_weigth_frame_diamond, 0) - COALESCE(weight_finish_goods, 0)) / total_weigth_frame_diamond) * 100 ELSE NULL END) as avg_percent')
+                ->first();
+        } else {
+            $column = $source['shrink_column'];
+
+            if (! $this->schema->hasColumn($table, $column)) {
+                return null;
+            }
+
+            $hasStart = $this->schema->hasColumn($table, 'start_weight');
+            $avgExpr = $hasStart
+                ? "AVG(CASE WHEN COALESCE(start_weight, 0) > 0 THEN ({$column} / start_weight) * 100 ELSE NULL END)"
+                : 'NULL';
+
+            $stats = $query
+                ->whereNotNull($column)
+                ->selectRaw("COUNT(*) as record_count, SUM({$column}) as total_shrink, {$avgExpr} as avg_percent")
+                ->first();
+        }
+
+        return [
+            'processShrink' => round((float) ($stats->total_shrink ?? 0), 3),
+            'recordCount' => (int) ($stats->record_count ?? 0),
+            'avgPercent' => $this->nullableFloat($stats->avg_percent ?? null),
+            'okCount' => 0,
+            'nokCount' => 0,
+            'processNok' => null,
+        ];
+    }
+
+    /**
+     * @return array{
+     *     processShrink: float,
+     *     recordCount: int,
+     *     avgPercent: float|null,
+     *     okCount: int,
+     *     nokCount: int
+     * }
+     */
+    private function resolveFinishingHandmadeShrinkAggregates(): array
+    {
+        $empty = [
+            'processShrink' => 0.0,
+            'recordCount' => 0,
+            'avgPercent' => null,
+            'okCount' => 0,
+            'nokCount' => 0,
+        ];
+
+        $table = 'finishinghandmade';
+
+        if (! $this->schema->hasTable($table) || ! $this->schema->hasColumn($table, 'shrink')) {
+            return $empty;
+        }
+
+        $query = DB::connection('third')->table($table)->where('is_deleted', 0);
+        $this->applyProcessPeriodFilter($query, $table, 'send_craftsman_date');
+
+        $hasToleranceQc = $this->schema->hasColumn($table, 'shrink_tolerance')
+            && $this->schema->hasColumn($table, 'start_weight');
+
+        $qcSelect = $hasToleranceQc
+            ? ', SUM(CASE WHEN shrink_tolerance IS NOT NULL AND start_weight IS NOT NULL AND start_weight > 0 AND ABS((shrink / start_weight) * 100) <= ABS(shrink_tolerance) + 0.005 THEN 1 ELSE 0 END) as ok_count, SUM(CASE WHEN shrink_tolerance IS NOT NULL AND start_weight IS NOT NULL AND start_weight > 0 AND ABS((shrink / start_weight) * 100) > ABS(shrink_tolerance) + 0.005 THEN 1 ELSE 0 END) as nok_count'
+            : ', 0 as ok_count, 0 as nok_count';
+
+        $stats = (clone $query)
+            ->whereNotNull('shrink')
+            ->selectRaw('COUNT(*) as record_count, SUM(shrink) as total_shrink, AVG(CASE WHEN COALESCE(start_weight, 0) > 0 THEN (shrink / start_weight) * 100 ELSE NULL END) as avg_percent'.$qcSelect)
+            ->first();
+
+        return [
+            'processShrink' => round((float) ($stats->total_shrink ?? 0), 3),
+            'recordCount' => (int) ($stats->record_count ?? 0),
+            'avgPercent' => $this->nullableFloat($stats->avg_percent ?? null),
+            'okCount' => (int) ($stats->ok_count ?? 0),
+            'nokCount' => (int) ($stats->nok_count ?? 0),
+        ];
+    }
+
+    private function resolveShrinkWeightFromOtherProcessTables(): float
+    {
+        /** @var list<array{table: string, label: string, shrink_column: string, date_column: string}> $sources */
+        $sources = config('spk_processes.shrink_sources', []);
+        $union = null;
+
+        foreach ($sources as $source) {
+            if ($source['table'] === 'finishinghandmade') {
+                continue;
+            }
+
+            $table = $source['table'];
+
+            if (! $this->schema->hasTable($table)) {
+                continue;
+            }
+
+            $branch = DB::connection('third')->table($table);
+
+            if ($this->schema->hasColumn($table, 'is_deleted')) {
+                $branch->where('is_deleted', 0);
+            }
+
+            $this->applyProcessPeriodFilter($branch, $table, $source['date_column']);
+
+            if ($source['shrink_column'] === 'computed_mounting') {
+                $branch->selectRaw('COALESCE(SUM(COALESCE(total_weigth_frame_diamond, 0) - COALESCE(weight_finish_goods, 0)), 0) as process_shrink');
+            } else {
+                $column = $source['shrink_column'];
+
+                if (! $this->schema->hasColumn($table, $column)) {
+                    continue;
+                }
+
+                $branch
+                    ->whereNotNull($column)
+                    ->selectRaw("COALESCE(SUM({$column}), 0) as process_shrink");
+            }
+
+            $union = $union === null ? $branch : $union->unionAll($branch);
+        }
+
+        if ($union === null) {
+            return 0.0;
+        }
+
+        $row = DB::connection('third')
+            ->query()
+            ->fromSub($union, 'shrink_branches')
+            ->selectRaw('COALESCE(SUM(process_shrink), 0) as total_shrink')
+            ->first();
+
+        return round((float) ($row->total_shrink ?? 0), 3);
     }
 
     /**
@@ -3460,17 +3555,8 @@ class SpkDashboardAnalytics
         $avgGoldYield = null;
         $goldUsed = $this->nullableFloat($gold['used']);
 
-        if (
-            Schema::connection('third')->hasTable('spk')
-            && Schema::connection('third')->hasColumn('spk', 'gold_weight')
-            && $goldUsed !== null
-        ) {
-            $planningSum = $this->nullableFloat(
-                $this->monthScopedSpkBase()
-                    ->whereNotNull('gold_weight')
-                    ->where('gold_weight', '>', 0)
-                    ->sum('gold_weight'),
-            );
+        if ($goldUsed !== null) {
+            $planningSum = $this->nullableFloat($spkStats['goldRequirement']);
 
             if ($planningSum !== null && abs($planningSum) >= 0.0005) {
                 $avgGoldYield = round(($goldUsed / $planningSum) * 100, 2);
@@ -3522,13 +3608,13 @@ class SpkDashboardAnalytics
         foreach ($sources as $source) {
             $table = $source['table'];
 
-            if (! Schema::connection('third')->hasTable($table)) {
+            if (! $this->schema->hasTable($table)) {
                 continue;
             }
 
-            $craftsmanColumn = Schema::connection('third')->hasColumn($table, 'craftsman_id')
+            $craftsmanColumn = $this->schema->hasColumn($table, 'craftsman_id')
                 ? 'craftsman_id'
-                : (Schema::connection('third')->hasColumn($table, 'craftman_id') ? 'craftman_id' : null);
+                : ($this->schema->hasColumn($table, 'craftman_id') ? 'craftman_id' : null);
 
             if ($craftsmanColumn === null) {
                 continue;
@@ -3537,7 +3623,7 @@ class SpkDashboardAnalytics
             if ($source['shrink_column'] !== 'computed_mounting') {
                 $column = $source['shrink_column'];
 
-                if (! Schema::connection('third')->hasColumn($table, $column)) {
+                if (! $this->schema->hasColumn($table, $column)) {
                     continue;
                 }
             }
@@ -3546,14 +3632,14 @@ class SpkDashboardAnalytics
                 ->whereNotNull($craftsmanColumn)
                 ->where($craftsmanColumn, '>', 0);
 
-            if (Schema::connection('third')->hasColumn($table, 'is_deleted')) {
+            if ($this->schema->hasColumn($table, 'is_deleted')) {
                 $query->where('is_deleted', 0);
             }
 
             $this->applyCraftsmanPerformanceProcessPeriodFilter($query, $table, $source['date_column']);
             $recordsQuery = clone $query;
 
-            if (Schema::connection('third')->hasColumn($table, 'spk_id')) {
+            if ($this->schema->hasColumn($table, 'spk_id')) {
                 foreach ((clone $query)->selectRaw("{$craftsmanColumn} as craftsman_id, spk_id")->distinct()->get() as $spkRow) {
                     $craftsmanId = (int) $spkRow->craftsman_id;
                     $spkId = (int) $spkRow->spk_id;
@@ -3715,13 +3801,13 @@ class SpkDashboardAnalytics
         foreach ($sources as $source) {
             $table = $source['table'];
 
-            if (! Schema::connection('third')->hasTable($table)) {
+            if (! $this->schema->hasTable($table)) {
                 continue;
             }
 
-            $craftsmanColumn = Schema::connection('third')->hasColumn($table, 'craftsman_id')
+            $craftsmanColumn = $this->schema->hasColumn($table, 'craftsman_id')
                 ? 'craftsman_id'
-                : (Schema::connection('third')->hasColumn($table, 'craftman_id') ? 'craftman_id' : null);
+                : ($this->schema->hasColumn($table, 'craftman_id') ? 'craftman_id' : null);
 
             if ($craftsmanColumn === null) {
                 continue;
@@ -3730,7 +3816,7 @@ class SpkDashboardAnalytics
             if ($source['shrink_column'] !== 'computed_mounting') {
                 $column = $source['shrink_column'];
 
-                if (! Schema::connection('third')->hasColumn($table, $column)) {
+                if (! $this->schema->hasColumn($table, $column)) {
                     continue;
                 }
             }
@@ -3848,13 +3934,13 @@ class SpkDashboardAnalytics
     {
         $table = $source['table'];
 
-        if (! Schema::connection('third')->hasTable($table)) {
+        if (! $this->schema->hasTable($table)) {
             return [];
         }
 
-        $craftsmanColumn = Schema::connection('third')->hasColumn($table, 'craftsman_id')
+        $craftsmanColumn = $this->schema->hasColumn($table, 'craftsman_id')
             ? 'craftsman_id'
-            : (Schema::connection('third')->hasColumn($table, 'craftman_id') ? 'craftman_id' : null);
+            : ($this->schema->hasColumn($table, 'craftman_id') ? 'craftman_id' : null);
 
         if ($craftsmanColumn === null) {
             return [];
@@ -3863,27 +3949,27 @@ class SpkDashboardAnalytics
         if ($source['shrink_column'] !== 'computed_mounting') {
             $column = $source['shrink_column'];
 
-            if (! Schema::connection('third')->hasColumn($table, $column)) {
+            if (! $this->schema->hasColumn($table, $column)) {
                 return [];
             }
         }
 
-        $primaryKey = Schema::connection('third')->hasColumn($table, 'row_id') ? 'row_id' : 'id';
+        $primaryKey = $this->schema->hasColumn($table, 'row_id') ? 'row_id' : 'id';
 
         $query = DB::connection('third')->table($table)
             ->where($craftsmanColumn, $craftsmanId);
 
-        if (Schema::connection('third')->hasColumn($table, 'is_deleted')) {
+        if ($this->schema->hasColumn($table, 'is_deleted')) {
             $query->where('is_deleted', 0);
         }
 
         $this->applyCraftsmanPerformanceProcessPeriodFilter($query, $table, $source['date_column']);
 
-        $hasSendColumn = Schema::connection('third')->hasColumn($table, 'send_craftsman_date');
-        $hasReceivedColumn = Schema::connection('third')->hasColumn($table, 'received_craftsman_date');
-        $hasDateFrom = Schema::connection('third')->hasColumn($table, 'date_from');
-        $hasDateTo = Schema::connection('third')->hasColumn($table, 'date_to');
-        $hasSpkId = Schema::connection('third')->hasColumn($table, 'spk_id');
+        $hasSendColumn = $this->schema->hasColumn($table, 'send_craftsman_date');
+        $hasReceivedColumn = $this->schema->hasColumn($table, 'received_craftsman_date');
+        $hasDateFrom = $this->schema->hasColumn($table, 'date_from');
+        $hasDateTo = $this->schema->hasColumn($table, 'date_to');
+        $hasSpkId = $this->schema->hasColumn($table, 'spk_id');
 
         $records = $query->get();
         $rows = [];
@@ -3931,7 +4017,7 @@ class SpkDashboardAnalytics
      */
     private function resolveSpkNumbers(array $spkIds): array
     {
-        if ($spkIds === [] || ! Schema::connection('third')->hasTable('spk')) {
+        if ($spkIds === [] || ! $this->schema->hasTable('spk')) {
             return [];
         }
 
@@ -4076,13 +4162,13 @@ class SpkDashboardAnalytics
         foreach ($sources as $source) {
             $table = $source['table'];
 
-            if (! Schema::connection('third')->hasTable($table)) {
+            if (! $this->schema->hasTable($table)) {
                 continue;
             }
 
-            $craftsmanColumn = Schema::connection('third')->hasColumn($table, 'craftsman_id')
+            $craftsmanColumn = $this->schema->hasColumn($table, 'craftsman_id')
                 ? 'craftsman_id'
-                : (Schema::connection('third')->hasColumn($table, 'craftman_id') ? 'craftman_id' : null);
+                : ($this->schema->hasColumn($table, 'craftman_id') ? 'craftman_id' : null);
 
             if ($craftsmanColumn === null) {
                 continue;
@@ -4093,7 +4179,7 @@ class SpkDashboardAnalytics
                 ->whereNotNull($qualifiedCraftsmanColumn)
                 ->where($qualifiedCraftsmanColumn, '>', 0);
 
-            if (Schema::connection('third')->hasColumn($table, 'is_deleted')) {
+            if ($this->schema->hasColumn($table, 'is_deleted')) {
                 $query->where("{$table}.is_deleted", 0);
             }
 
@@ -4115,7 +4201,7 @@ class SpkDashboardAnalytics
             } else {
                 $column = $source['shrink_column'];
 
-                if (! Schema::connection('third')->hasColumn($table, $column)) {
+                if (! $this->schema->hasColumn($table, $column)) {
                     continue;
                 }
 
@@ -4157,8 +4243,8 @@ class SpkDashboardAnalytics
     private function resolveSkuOutputRows(int $limit): array
     {
         if (
-            ! Schema::connection('third')->hasTable('spk')
-            || ! Schema::connection('third')->hasColumn('spk', 'sku_id')
+            ! $this->schema->hasTable('spk')
+            || ! $this->schema->hasColumn('spk', 'sku_id')
         ) {
             return [];
         }
@@ -4300,8 +4386,8 @@ class SpkDashboardAnalytics
     {
         if (
             $ids === []
-            || ! Schema::connection('third')->hasTable('mscraftsman')
-            || ! Schema::connection('third')->hasColumn('mscraftsman', 'employee_id')
+            || ! $this->schema->hasTable('mscraftsman')
+            || ! $this->schema->hasColumn('mscraftsman', 'employee_id')
             || ! Schema::hasTable('employee')
             || ! Schema::hasTable('positions')
         ) {
@@ -4349,7 +4435,7 @@ class SpkDashboardAnalytics
      */
     private function resolveCraftsmanNames(array $ids): array
     {
-        if ($ids === [] || ! Schema::connection('third')->hasTable('mscraftsman')) {
+        if ($ids === [] || ! $this->schema->hasTable('mscraftsman')) {
             return [];
         }
 
@@ -4368,7 +4454,7 @@ class SpkDashboardAnalytics
      */
     private function listNonDeletedCraftsmanIds(): array
     {
-        if (! Schema::connection('third')->hasTable('mscraftsman')) {
+        if (! $this->schema->hasTable('mscraftsman')) {
             return [];
         }
 
@@ -4376,7 +4462,7 @@ class SpkDashboardAnalytics
             ->table('mscraftsman')
             ->where('row_id', '>', 0);
 
-        if (Schema::connection('third')->hasColumn('mscraftsman', 'is_deleted')) {
+        if ($this->schema->hasColumn('mscraftsman', 'is_deleted')) {
             $query->where('is_deleted', 0);
         }
 
@@ -4399,8 +4485,8 @@ class SpkDashboardAnalytics
     {
         if (
             $ids === []
-            || ! Schema::connection('third')->hasTable('mscraftsman')
-            || ! Schema::connection('third')->hasColumn('mscraftsman', 'label_tukang')
+            || ! $this->schema->hasTable('mscraftsman')
+            || ! $this->schema->hasColumn('mscraftsman', 'label_tukang')
         ) {
             return [];
         }
@@ -4425,7 +4511,7 @@ class SpkDashboardAnalytics
             'difference' => '0.000',
         ];
 
-        if (! Schema::connection('third')->hasTable('trmaterialgold')) {
+        if (! $this->schema->hasTable('trmaterialgold')) {
             return $empty;
         }
 
@@ -4433,15 +4519,21 @@ class SpkDashboardAnalytics
             ->table('trmaterialgold')
             ->whereIn('transtype_id', [5, 6])
             ->whereNotNull('spk_id')
-            ->where('spk_id', '>', 0)
-            ->whereIn('spk_id', $this->monthScopedSpkBase()->select('row_id'));
+            ->where('spk_id', '>', 0);
 
-        if (Schema::connection('third')->hasColumn('trmaterialgold', 'is_deleted')) {
+        $this->constrainToMonthScopedSpkIds($query);
+
+        if ($this->schema->hasColumn('trmaterialgold', 'is_deleted')) {
             $query->where('is_deleted', 0);
         }
 
-        $issued = round((float) (clone $query)->where('transtype_id', 5)->sum('weight'), 3);
-        $returned = round((float) (clone $query)->where('transtype_id', 6)->sum('weight'), 3);
+        $weights = (clone $query)->selectRaw('
+            COALESCE(SUM(CASE WHEN transtype_id = 5 THEN weight ELSE 0 END), 0) as issued_sum,
+            COALESCE(SUM(CASE WHEN transtype_id = 6 THEN weight ELSE 0 END), 0) as returned_sum
+        ')->first();
+
+        $issued = round((float) ($weights->issued_sum ?? 0), 3);
+        $returned = round((float) ($weights->returned_sum ?? 0), 3);
         $used = round($issued - $returned, 2);
         $difference = round($issued - $used - $returned, 2);
 
@@ -4464,7 +4556,7 @@ class SpkDashboardAnalytics
             'difference' => '0.0000',
         ];
 
-        if (! Schema::connection('third')->hasTable('trstone')) {
+        if (! $this->schema->hasTable('trstone')) {
             return $empty;
         }
 
@@ -4472,15 +4564,21 @@ class SpkDashboardAnalytics
             ->table('trstone')
             ->whereIn('transtype_id', [7, 8])
             ->whereNotNull('spk_id')
-            ->where('spk_id', '>', 0)
-            ->whereIn('spk_id', $this->monthScopedSpkBase()->select('row_id'));
+            ->where('spk_id', '>', 0);
 
-        if (Schema::connection('third')->hasColumn('trstone', 'is_deleted')) {
+        $this->constrainToMonthScopedSpkIds($query);
+
+        if ($this->schema->hasColumn('trstone', 'is_deleted')) {
             $query->where('is_deleted', 0);
         }
 
-        $startCrt = round((float) (clone $query)->where('transtype_id', 7)->sum('crt'), 4);
-        $endCrt = round((float) (clone $query)->where('transtype_id', 8)->sum('crt'), 4);
+        $crtTotals = (clone $query)->selectRaw('
+            COALESCE(SUM(CASE WHEN transtype_id = 7 THEN crt ELSE 0 END), 0) as start_sum,
+            COALESCE(SUM(CASE WHEN transtype_id = 8 THEN crt ELSE 0 END), 0) as end_sum
+        ')->first();
+
+        $startCrt = round((float) ($crtTotals->start_sum ?? 0), 4);
+        $endCrt = round((float) ($crtTotals->end_sum ?? 0), 4);
         $difference = round($startCrt - $endCrt, 4);
 
         return [
@@ -4495,29 +4593,20 @@ class SpkDashboardAnalytics
      */
     private function dashboardSpkIdentityQuery(): Builder
     {
-        $query = DB::connection('third')->table('spk')->where('is_deleted', 0);
-
-        if (Schema::connection('third')->hasColumn('spk', 'spk_type')) {
-            $query->where(function (Builder $builder): void {
-                $builder->whereNull('spk_type')
-                    ->orWhere('spk_type', '!=', SpkService::REPARATION_TYPE);
-            });
-        }
-
-        return $query;
+        return $this->spkRead->dashboardIdentityQuery();
     }
 
     private function spkBase(): Builder
     {
-        return $this->dashboardSpkIdentityQuery();
+        return $this->spkRead->spkBase();
     }
 
     private function applyExcludesReparationSpkJobFilter(Builder $query, string $table): void
     {
         if (
-            ! Schema::connection('third')->hasTable('spk')
-            || ! Schema::connection('third')->hasColumn($table, 'spk_id')
-            || ! Schema::connection('third')->hasColumn('spk', 'spk_type')
+            ! $this->schema->hasTable('spk')
+            || ! $this->schema->hasColumn($table, 'spk_id')
+            || ! $this->schema->hasColumn('spk', 'spk_type')
         ) {
             return;
         }
@@ -4534,7 +4623,7 @@ class SpkDashboardAnalytics
      */
     private function yearScopedSpkBase(): Builder
     {
-        return $this->spkCreatedInYearBase((int) now()->format('Y'));
+        return $this->spkRead->yearScoped();
     }
 
     /**
@@ -4542,25 +4631,7 @@ class SpkDashboardAnalytics
      */
     private function spkCreatedInYearBase(int $year): Builder
     {
-        $start = Carbon::create($year, 1, 1)->startOfDay();
-        $end = Carbon::create($year, 12, 31)->endOfDay();
-
-        $query = $this->spkBase();
-
-        if (Schema::connection('third')->hasColumn('spk', 'created_date')) {
-            $query
-                ->whereNotNull('created_date')
-                ->whereBetween('created_date', [
-                    $start->toDateTimeString(),
-                    $end->toDateTimeString(),
-                ]);
-
-            return $query;
-        }
-
-        $query->where('spk_no', 'like', "{$year}/%");
-
-        return $query;
+        return $this->spkRead->spkCreatedInYearBase($year);
     }
 
     private function applyCurrentYearFilter(Builder $query): void
@@ -4568,7 +4639,7 @@ class SpkDashboardAnalytics
         $yearStart = now()->copy()->startOfYear()->startOfDay();
         $yearEnd = now()->copy()->endOfYear()->endOfDay();
 
-        if (Schema::connection('third')->hasColumn('spk', 'created_date')) {
+        if ($this->schema->hasColumn('spk', 'created_date')) {
             $query->whereNotNull('created_date')
                 ->whereBetween('created_date', [
                     $yearStart->toDateTimeString(),
@@ -4602,7 +4673,7 @@ class SpkDashboardAnalytics
                 $this->applyPeriodFilter($created, 'created_date');
             });
 
-            if (Schema::connection('third')->hasColumn('spk', 'estimated_delivery_time')) {
+            if ($this->schema->hasColumn('spk', 'estimated_delivery_time')) {
                 $builder->orWhere(function (Builder $estimated): void {
                     $this->applyPeriodFilter($estimated, 'estimated_delivery_time');
                 });
@@ -4612,10 +4683,86 @@ class SpkDashboardAnalytics
 
     private function monthScopedSpkBase(): Builder
     {
-        $query = $this->spkBase();
-        $this->applyMonthScopeFilter($query);
+        return $this->spkRead->monthScoped($this->periodStart, $this->periodEnd);
+    }
 
-        return $query;
+    /**
+     * Satu kali pluck per request — hindari subquery bulan dievaluasi ulang di tiap tabel proses/material.
+     *
+     * @return list<int>
+     */
+    private function monthScopedSpkIds(): array
+    {
+        if ($this->monthScopedSpkIdsCache !== null) {
+            return $this->monthScopedSpkIdsCache;
+        }
+
+        if (! $this->schema->hasTable('spk')) {
+            return $this->monthScopedSpkIdsCache = [];
+        }
+
+        $this->monthScopedSpkIdsCache = $this->monthScopedSpkBase()
+            ->pluck('row_id')
+            ->map(fn (mixed $id): int => (int) $id)
+            ->filter(fn (int $id): bool => $id > 0)
+            ->values()
+            ->all();
+
+        return $this->monthScopedSpkIdsCache;
+    }
+
+    private function constrainToMonthScopedSpkIds(Builder $query, string $column = 'spk_id'): void
+    {
+        $ids = $this->monthScopedSpkIds();
+
+        if ($ids === []) {
+            $query->whereRaw('0 = 1');
+
+            return;
+        }
+
+        $query->whereIntegerInRaw($column, $ids);
+    }
+
+    private function primeDashboardCaches(): void
+    {
+        if (! $this->schema->hasTable('spk')) {
+            return;
+        }
+
+        $columns = ['row_id'];
+
+        if ($this->schema->hasColumn('spk', 'last_process')) {
+            $columns[] = 'last_process';
+        }
+
+        $yearRows = $this->yearScopedSpkBase()
+            ->orderByDesc('row_id')
+            ->limit(self::DASHBOARD_PRIME_ROW_LIMIT)
+            ->get($columns);
+
+        $monthRows = $this->monthScopedSpkBase()
+            ->orderByDesc('row_id')
+            ->limit(self::DASHBOARD_PRIME_ROW_LIMIT)
+            ->get($columns);
+
+        $rows = $yearRows->merge($monthRows)->unique('row_id');
+
+        if ($rows->isEmpty()) {
+            return;
+        }
+
+        $spkIds = $rows
+            ->map(fn (object $row): int => (int) $row->row_id)
+            ->filter(fn (int $id): bool => $id > 0)
+            ->values()
+            ->all();
+
+        $this->completions->completedProductionKinds($spkIds);
+
+        if (in_array('last_process', $columns, true)) {
+            $this->resolveLastProcessDates($rows, 'Y-m-d H:i:s');
+        }
     }
 
     /**
@@ -4664,12 +4811,12 @@ class SpkDashboardAnalytics
             ->map(fn (string $type): string => "'{$type}'")
             ->implode(', ');
 
-        if (Schema::connection('third')->hasTable('polishfinishedgood')) {
+        if ($this->schema->hasTable('polishfinishedgood')) {
             $chromeStatuses = collect(self::POLES_CHROME_DONE_STATUSES)
                 ->map(fn (string $status): string => "'{$status}'")
                 ->implode(', ');
 
-            $deleted = Schema::connection('third')->hasColumn('polishfinishedgood', 'is_deleted')
+            $deleted = $this->schema->hasColumn('polishfinishedgood', 'is_deleted')
                 ? 'AND COALESCE(pfg_completed.is_deleted, 0) = 0'
                 : '';
 
@@ -4699,12 +4846,12 @@ class SpkDashboardAnalytics
             )";
         }
 
-        if (Schema::connection('third')->hasTable('finishinghandmade')) {
+        if ($this->schema->hasTable('finishinghandmade')) {
             $refStatuses = collect(self::FINISHING_REF_DONE_STATUSES)
                 ->map(fn (string $status): string => "'{$status}'")
                 ->implode(', ');
 
-            $deleted = Schema::connection('third')->hasColumn('finishinghandmade', 'is_deleted')
+            $deleted = $this->schema->hasColumn('finishinghandmade', 'is_deleted')
                 ? 'AND COALESCE(fhm_completed.is_deleted, 0) = 0'
                 : '';
 
@@ -4722,8 +4869,8 @@ class SpkDashboardAnalytics
         }
 
         if (
-            Schema::connection('third')->hasTable('diamondmounting')
-            && Schema::connection('third')->hasTable('polishframe')
+            $this->schema->hasTable('diamondmounting')
+            && $this->schema->hasTable('polishframe')
         ) {
             $pasangBatuStatuses = collect(self::PASANG_BATU_DONE_STATUSES)
                 ->map(fn (string $status): string => "'{$status}'")
@@ -4733,11 +4880,11 @@ class SpkDashboardAnalytics
                 ->map(fn (string $status): string => "'{$status}'")
                 ->implode(', ');
 
-            $dmDeleted = Schema::connection('third')->hasColumn('diamondmounting', 'is_deleted')
+            $dmDeleted = $this->schema->hasColumn('diamondmounting', 'is_deleted')
                 ? 'AND COALESCE(dm_completed.is_deleted, 0) = 0'
                 : '';
 
-            $pfDeleted = Schema::connection('third')->hasColumn('polishframe', 'is_deleted')
+            $pfDeleted = $this->schema->hasColumn('polishframe', 'is_deleted')
                 ? 'AND COALESCE(pf_for_dm.is_deleted, 0) = 0'
                 : '';
 
@@ -4757,12 +4904,12 @@ class SpkDashboardAnalytics
             )";
         }
 
-        if (Schema::connection('third')->hasTable('polishframe')) {
+        if ($this->schema->hasTable('polishframe')) {
             $rangkaStatuses = collect(self::POLES_RANGKA_DONE_STATUSES)
                 ->map(fn (string $status): string => "'{$status}'")
                 ->implode(', ');
 
-            $deleted = Schema::connection('third')->hasColumn('polishframe', 'is_deleted')
+            $deleted = $this->schema->hasColumn('polishframe', 'is_deleted')
                 ? 'AND COALESCE(pf_completed.is_deleted, 0) = 0'
                 : '';
 
@@ -4804,7 +4951,7 @@ class SpkDashboardAnalytics
 
         $columns = array_values(array_filter(
             $candidates,
-            fn (string $column): bool => Schema::connection('third')->hasColumn($table, $column),
+            fn (string $column): bool => $this->schema->hasColumn($table, $column),
         ));
 
         if ($columns === []) {
@@ -4856,17 +5003,17 @@ class SpkDashboardAnalytics
     private function applyProcessPeriodFilter(Builder $query, string $table, string $preferredDateColumn): void
     {
         if (
-            Schema::connection('third')->hasTable('spk')
-            && Schema::connection('third')->hasColumn($table, 'spk_id')
+            $this->schema->hasTable('spk')
+            && $this->schema->hasColumn($table, 'spk_id')
         ) {
-            $query->whereIn('spk_id', $this->monthScopedSpkBase()->select('row_id'));
+            $this->constrainToMonthScopedSpkIds($query);
 
             return;
         }
 
-        $dateColumn = Schema::connection('third')->hasColumn($table, $preferredDateColumn)
+        $dateColumn = $this->schema->hasColumn($table, $preferredDateColumn)
             ? $preferredDateColumn
-            : (Schema::connection('third')->hasColumn($table, 'created_date') ? 'created_date' : null);
+            : ($this->schema->hasColumn($table, 'created_date') ? 'created_date' : null);
 
         if ($dateColumn === null) {
             return;
@@ -4883,18 +5030,18 @@ class SpkDashboardAnalytics
     {
         $dateColumn = null;
 
-        if (Schema::connection('third')->hasColumn($table, $preferredDateColumn)) {
+        if ($this->schema->hasColumn($table, $preferredDateColumn)) {
             $dateColumn = $preferredDateColumn;
-        } elseif (Schema::connection('third')->hasColumn($table, 'send_craftsman_date')) {
+        } elseif ($this->schema->hasColumn($table, 'send_craftsman_date')) {
             $dateColumn = 'send_craftsman_date';
-        } elseif (Schema::connection('third')->hasColumn($table, 'created_date')) {
+        } elseif ($this->schema->hasColumn($table, 'created_date')) {
             $dateColumn = 'created_date';
         }
 
         if ($dateColumn === null) {
             if (
-                Schema::connection('third')->hasTable('spk')
-                && Schema::connection('third')->hasColumn($table, 'spk_id')
+                $this->schema->hasTable('spk')
+                && $this->schema->hasColumn($table, 'spk_id')
             ) {
                 $query->whereIn('spk_id', $this->monthScopedSpkBase()->select('row_id'));
             }
@@ -4954,7 +5101,7 @@ class SpkDashboardAnalytics
     ): array {
         if (
             $column !== 'spk_type'
-            || ! Schema::connection('third')->hasColumn('spk', $column)
+            || ! $this->schema->hasColumn('spk', $column)
         ) {
             return [];
         }
@@ -5009,7 +5156,7 @@ class SpkDashboardAnalytics
     private function resolveInProgressByProcessForQuery(Builder $yearBase, int $inProgressTotal): array
     {
         if (
-            ! Schema::connection('third')->hasColumn('spk', 'last_process')
+            ! $this->schema->hasColumn('spk', 'last_process')
             || $inProgressTotal === 0
         ) {
             return [];
@@ -5067,7 +5214,7 @@ class SpkDashboardAnalytics
 
     private function sumSpkQty(Builder $query): int
     {
-        if (! Schema::connection('third')->hasColumn('spk', 'qty')) {
+        if (! $this->schema->hasColumn('spk', 'qty')) {
             return (clone $query)->count();
         }
 
@@ -5081,7 +5228,7 @@ class SpkDashboardAnalytics
         CarbonInterface $start,
         CarbonInterface $end,
     ): array {
-        if (! Schema::connection('third')->hasColumn('spk', 'plu')) {
+        if (! $this->schema->hasColumn('spk', 'plu')) {
             return [0, null];
         }
 
@@ -5090,7 +5237,7 @@ class SpkDashboardAnalytics
             ->where('plu', '!=', '')
             ->whereRaw("TRIM(plu) <> ''");
 
-        if (Schema::connection('third')->hasColumn('spk', 'send_to_merch_date')) {
+        if ($this->schema->hasColumn('spk', 'send_to_merch_date')) {
             return [
                 (clone $base)
                     ->whereNotNull('send_to_merch_date')

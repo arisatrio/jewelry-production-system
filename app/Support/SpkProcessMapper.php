@@ -3,15 +3,25 @@
 namespace App\Support;
 
 use App\Models\Production;
+use App\Repositories\ThirdConnectionSchema;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Schema;
 
 class SpkProcessMapper
 {
+    private ?ThirdConnectionSchema $thirdSchema = null;
+
     public function __construct(
         private readonly CoranMaterialBreakdown $coranMaterialBreakdown = new CoranMaterialBreakdown,
-    ) {}
+        ?ThirdConnectionSchema $thirdSchema = null,
+    ) {
+        $this->thirdSchema = $thirdSchema;
+    }
+
+    private function thirdSchema(): ThirdConnectionSchema
+    {
+        return $this->thirdSchema ??= app(ThirdConnectionSchema::class);
+    }
 
     /**
      * @return list<array{
@@ -356,7 +366,7 @@ class SpkProcessMapper
      */
     private function recordsForTable(int $spkId, string $table, ?array $parent = null): array
     {
-        if (! Schema::connection('third')->hasTable($table)) {
+        if (! $this->thirdSchema()->hasTable($table)) {
             return [];
         }
 
@@ -364,19 +374,19 @@ class SpkProcessMapper
             ->table($table)
             ->where('spk_id', $spkId);
 
-        if (Schema::connection('third')->hasColumn($table, 'is_deleted')) {
+        if ($this->thirdSchema()->hasColumn($table, 'is_deleted')) {
             $query->where('is_deleted', 0);
         }
 
-        if (Schema::connection('third')->hasColumn($table, 'created_date')) {
+        if ($this->thirdSchema()->hasColumn($table, 'created_date')) {
             $query->orderBy('created_date');
-        } elseif (Schema::connection('third')->hasColumn($table, 'created_at')) {
+        } elseif ($this->thirdSchema()->hasColumn($table, 'created_at')) {
             $query->orderBy('created_at');
         }
 
-        if (Schema::connection('third')->hasColumn($table, 'row_id')) {
+        if ($this->thirdSchema()->hasColumn($table, 'row_id')) {
             $query->orderBy('row_id');
-        } elseif (Schema::connection('third')->hasColumn($table, 'line_id')) {
+        } elseif ($this->thirdSchema()->hasColumn($table, 'line_id')) {
             $query->orderBy('line_id');
         }
 
@@ -535,7 +545,7 @@ class SpkProcessMapper
      */
     private function enrichWithApprovals(string $table, array $records): array
     {
-        if ($records === [] || ! Schema::connection('third')->hasTable('sysapproval')) {
+        if ($records === [] || ! $this->thirdSchema()->hasTable('sysapproval')) {
             return array_map(
                 fn (array $record): array => [...$record, 'approvals' => []],
                 $records,
@@ -563,7 +573,7 @@ class SpkProcessMapper
             ->where('doc_name', $docName)
             ->whereIn('doc_id', $docIds);
 
-        if (Schema::connection('third')->hasColumn('sysapproval', 'is_deleted')) {
+        if ($this->thirdSchema()->hasColumn('sysapproval', 'is_deleted')) {
             $query->where('is_deleted', 0);
         }
 
@@ -632,7 +642,7 @@ class SpkProcessMapper
     {
         $fallbacks = $this->approvalStatusLabelFallbacks($docName);
 
-        if (! Schema::connection('third')->hasTable('sysstatus')) {
+        if (! $this->thirdSchema()->hasTable('sysstatus')) {
             return $fallbacks;
         }
 
@@ -640,7 +650,7 @@ class SpkProcessMapper
             ->table('sysstatus')
             ->where('doc_name', $docName);
 
-        if (Schema::connection('third')->hasColumn('sysstatus', 'is_deleted')) {
+        if ($this->thirdSchema()->hasColumn('sysstatus', 'is_deleted')) {
             $query->where('is_deleted', 0);
         }
 
@@ -685,7 +695,7 @@ class SpkProcessMapper
             return $records;
         }
 
-        if (! Schema::connection('third')->hasTable('coran')) {
+        if (! $this->thirdSchema()->hasTable('coran')) {
             return $records;
         }
 
@@ -720,7 +730,7 @@ class SpkProcessMapper
 
         if (
             $craftsmanIds !== []
-            && Schema::connection('third')->hasTable('mscraftsman')
+            && $this->thirdSchema()->hasTable('mscraftsman')
         ) {
             $craftsmanNames = DB::connection('third')
                 ->table('mscraftsman')
@@ -933,7 +943,7 @@ class SpkProcessMapper
             return $records;
         }
 
-        if (! Schema::connection('third')->hasTable('mscraftsman')) {
+        if (! $this->thirdSchema()->hasTable('mscraftsman')) {
             return $records;
         }
 
@@ -996,8 +1006,8 @@ class SpkProcessMapper
             return $records;
         }
 
-        $canLoadMaterials = Schema::connection('third')->hasTable('trmaterialgold')
-            && Schema::connection('third')->hasTable('msmaterialgold');
+        $canLoadMaterials = $this->thirdSchema()->hasTable('trmaterialgold')
+            && $this->thirdSchema()->hasTable('msmaterialgold');
 
         $linesByRef = collect();
 
@@ -1016,7 +1026,7 @@ class SpkProcessMapper
                     ->whereIn('t.ref_row_id', $refIds)
                     ->whereIn('t.transtype_id', [5, 6]);
 
-                if (Schema::connection('third')->hasColumn('trmaterialgold', 'is_deleted')) {
+                if ($this->thirdSchema()->hasColumn('trmaterialgold', 'is_deleted')) {
                     $materialQuery->where('t.is_deleted', 0);
                 }
 
@@ -1199,8 +1209,8 @@ class SpkProcessMapper
 
         if (
             $mountingIds === []
-            || ! Schema::connection('third')->hasTable('trstone')
-            || ! Schema::connection('third')->hasTable('msstone')
+            || ! $this->thirdSchema()->hasTable('trstone')
+            || ! $this->thirdSchema()->hasTable('msstone')
         ) {
             return $empty;
         }
@@ -1211,11 +1221,11 @@ class SpkProcessMapper
             ->whereIn('t.ref_row_id', $mountingIds)
             ->where('t.transtype_id', $transtypeId);
 
-        if (Schema::connection('third')->hasColumn('trstone', 'is_deleted')) {
+        if ($this->thirdSchema()->hasColumn('trstone', 'is_deleted')) {
             $query->where('t.is_deleted', 0);
         }
 
-        $hasShape = Schema::connection('third')->hasTable('msshape');
+        $hasShape = $this->thirdSchema()->hasTable('msshape');
 
         if ($hasShape) {
             $query->leftJoin('msshape as s', 's.row_id', '=', 'm.shape_id');
@@ -1285,7 +1295,7 @@ class SpkProcessMapper
             $empty[$mountingId] = [];
         }
 
-        if ($mountingIds === [] || ! Schema::connection('third')->hasTable('trdiamond')) {
+        if ($mountingIds === [] || ! $this->thirdSchema()->hasTable('trdiamond')) {
             return $empty;
         }
 
@@ -1293,11 +1303,11 @@ class SpkProcessMapper
             ->table('trdiamond as t')
             ->whereIn('t.diamondmounting_id', $mountingIds);
 
-        if (Schema::connection('third')->hasColumn('trdiamond', 'is_deleted')) {
+        if ($this->thirdSchema()->hasColumn('trdiamond', 'is_deleted')) {
             $query->where('t.is_deleted', 0);
         }
 
-        if (Schema::connection('third')->hasTable('msshape')) {
+        if ($this->thirdSchema()->hasTable('msshape')) {
             $query->leftJoin('msshape as s', 's.row_id', '=', 't.shape_id');
         }
 
@@ -1309,7 +1319,7 @@ class SpkProcessMapper
             't.crt',
         ];
 
-        if (Schema::connection('third')->hasTable('msshape')) {
+        if ($this->thirdSchema()->hasTable('msshape')) {
             $select[] = 's.name as shape_name';
         }
 
@@ -1354,7 +1364,7 @@ class SpkProcessMapper
 
         if (
             $mountingIds === []
-            || ! Schema::connection('third')->hasTable('diamondmountingdetail')
+            || ! $this->thirdSchema()->hasTable('diamondmountingdetail')
         ) {
             return $empty;
         }
@@ -1363,11 +1373,11 @@ class SpkProcessMapper
             ->table('diamondmountingdetail as d')
             ->whereIn('d.row_id', $mountingIds);
 
-        if (Schema::connection('third')->hasColumn('diamondmountingdetail', 'is_deleted')) {
+        if ($this->thirdSchema()->hasColumn('diamondmountingdetail', 'is_deleted')) {
             $query->where('d.is_deleted', 0);
         }
 
-        if (Schema::connection('third')->hasTable('msshape')) {
+        if ($this->thirdSchema()->hasTable('msshape')) {
             $query->leftJoin('msshape as s', 's.row_id', '=', 'd.shape_id');
         }
 
@@ -1379,7 +1389,7 @@ class SpkProcessMapper
             'd.size',
         ];
 
-        if (Schema::connection('third')->hasTable('msshape')) {
+        if ($this->thirdSchema()->hasTable('msshape')) {
             $select[] = 's.name as shape_name';
         }
 
@@ -1424,7 +1434,7 @@ class SpkProcessMapper
      */
     private function enrichWithParent(array $records, array $parent): array
     {
-        if (! Schema::connection('third')->hasTable($parent['table'])) {
+        if (! $this->thirdSchema()->hasTable($parent['table'])) {
             return $records;
         }
 

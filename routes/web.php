@@ -71,12 +71,12 @@ Route::middleware(['auth'])->group(function () {
     Route::redirect('dashboard', '/')->name('dashboard');
     Route::get('dashboard/cards', [DashboardController::class, 'cards'])
         ->name('dashboard.cards');
+    Route::get('dashboard/spk-list', [DashboardController::class, 'spkList'])
+        ->name('dashboard.spk-list');
     Route::redirect('dashboard/work-order', '/analytics/work-order');
     Route::redirect('dashboard/material-yield', '/analytics/material-yield');
     Route::get('analytics/work-order', [DashboardController::class, 'workOrder'])
         ->name('analytics.work-order');
-    Route::get('analytics/work-order/kanban', [DashboardController::class, 'workOrderKanban'])
-        ->name('analytics.work-order-kanban');
     Route::get('analytics/shop-floor', [ShopFloorDashboardController::class, 'index'])
         ->name('analytics.shop-floor');
     Route::get('analytics/material-yield', [MaterialYieldDashboardController::class, 'index'])

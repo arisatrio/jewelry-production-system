@@ -2,18 +2,23 @@
 
 namespace App\Http\Controllers;
 
-use App\Support\SpkDashboardAnalytics;
-use App\Support\SpkProcessMapper;
+use App\Http\Requests\DashboardSpkListRequest;
+use App\Services\SpkDashboardService;
 use Carbon\Carbon;
 use Carbon\CarbonInterface;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Inertia\Inertia;
 use Inertia\Response;
 
 class DashboardController extends Controller
 {
+    public function __construct(
+        private SpkDashboardService $dashboard,
+    ) {}
+
     /**
-     * Display the default production dashboard (kanban).
+     * Display the default production dashboard.
      */
     public function index(Request $request): Response
     {
@@ -36,18 +41,20 @@ class DashboardController extends Controller
         return $this->renderDashboard($request, 'analytics/work-order');
     }
 
-    /**
-     * Display the work order backlog as a kanban board.
-     */
-    public function workOrderKanban(Request $request): Response
+    public function spkList(DashboardSpkListRequest $request): JsonResponse
     {
-        return $this->renderDashboard($request, 'analytics/work-order-kanban', withProcessTabs: true);
+        $month = $this->resolveMonth($request->monthQuery());
+
+        return response()->json([
+            'key' => $request->listKey(),
+            'rows' => $this->dashboard->summarizeList($request->listKey(), $month),
+        ]);
     }
 
-    private function renderDashboard(Request $request, string $component, bool $withProcessTabs = false): Response
+    private function renderDashboard(Request $request, string $component): Response
     {
         $month = $this->resolveMonth($request->string('month')->toString());
-        $analytics = (new SpkDashboardAnalytics($month))->summarize();
+        $analytics = $this->dashboard->summarizeWithoutLists($month);
 
         $previousMonth = $month->copy()->subMonthNoOverflow()->startOfMonth();
         $nextMonth = $month->copy()->addMonthNoOverflow()->startOfMonth();
@@ -66,17 +73,6 @@ class DashboardController extends Controller
                 'isCurrentMonth' => $month->isSameMonth($currentMonth),
             ],
         ];
-
-        if ($withProcessTabs) {
-            $props['processTabs'] = collect((new SpkProcessMapper)->tabs())
-                ->filter(fn (array $tab): bool => ($tab['placement'] ?? 'proses-produksi') === 'proses-produksi')
-                ->map(fn (array $tab): array => [
-                    'key' => $tab['key'],
-                    'label' => $tab['label'],
-                ])
-                ->values()
-                ->all();
-        }
 
         return Inertia::render($component, $props);
     }

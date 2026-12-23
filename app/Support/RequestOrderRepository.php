@@ -2,17 +2,24 @@
 
 namespace App\Support;
 
+use App\Repositories\SecondConnectionSchema;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Schema;
 use stdClass;
 
 class RequestOrderRepository
 {
     /** @var list<string> */
     private const EXCLUDED_SELECTOR_TYPE_ORDERS = ['REPARASI'];
+
+    private SecondConnectionSchema $secondSchema;
+
+    public function __construct(?SecondConnectionSchema $schema = null)
+    {
+        $this->secondSchema = $schema ?? app(SecondConnectionSchema::class);
+    }
 
     /**
      * Search request orders for the SPK create selector.
@@ -328,7 +335,7 @@ class RequestOrderRepository
             DB::raw('COALESCE(i.name, ro.nama_item) as item_name'),
         ];
 
-        if (Schema::connection('second')->hasColumn('request_order', 'sku_id')) {
+        if ($this->secondSchema->hasColumn('request_order', 'sku_id')) {
             $query->leftJoin('sku_master as sm', 'sm.id', '=', 'ro.sku_id');
             $query->leftJoin('sku_prefix_categories as spc', 'spc.id', '=', 'sm.category_prefix_id');
             $select[] = 'ro.sku_id';

@@ -12,6 +12,11 @@ class SpkProcessSlaResolver
 {
     public const CACHE_KEY = 'spk.process_sla_targets';
 
+    /**
+     * @var array<string, int>|null
+     */
+    private ?array $resolvedTargets = null;
+
     public function __construct(
         private readonly SpkProcessMapper $processMapper = new SpkProcessMapper,
     ) {}
@@ -55,7 +60,11 @@ class SpkProcessSlaResolver
      */
     public function targets(): array
     {
-        return Cache::rememberForever(self::CACHE_KEY, function (): array {
+        if ($this->resolvedTargets !== null) {
+            return $this->resolvedTargets;
+        }
+
+        return $this->resolvedTargets = Cache::rememberForever(self::CACHE_KEY, function (): array {
             $defaults = $this->defaults();
             $targets = [];
 
@@ -193,6 +202,7 @@ class SpkProcessSlaResolver
 
     public function forgetCache(): void
     {
+        $this->resolvedTargets = null;
         Cache::forget(self::CACHE_KEY);
     }
 

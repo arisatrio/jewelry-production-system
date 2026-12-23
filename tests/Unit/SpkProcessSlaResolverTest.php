@@ -19,6 +19,23 @@ afterEach(function (): void {
     Cache::forget(SpkProcessSlaResolver::CACHE_KEY);
 });
 
+test('resolver reads sla cache store once per instance for repeated target lookups', function () {
+    Cache::shouldReceive('rememberForever')
+        ->once()
+        ->with(SpkProcessSlaResolver::CACHE_KEY, Closure::class)
+        ->andReturnUsing(function (string $key, callable $callback): array {
+            return $callback();
+        });
+
+    Cache::shouldReceive('forget')->zeroOrMoreTimes();
+
+    $resolver = new SpkProcessSlaResolver;
+
+    $resolver->targetFor('JewelCAD');
+    $resolver->targetFor('Finishing');
+    $resolver->targetFor('Resin');
+});
+
 test('resolver returns config defaults when database is empty', function () {
     $resolver = app(SpkProcessSlaResolver::class);
     $targets = $resolver->targets();
