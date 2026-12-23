@@ -1,1 +1,0 @@
-import{Ia as e}from"./app-BeDrNRWD.js";var t=e(`ui5-label`,[`for`,`wrappingType`],[`required`,`showColon`],[],[]);t.displayName=`Label`;export{t};

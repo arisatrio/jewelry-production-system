@@ -1,0 +1,1 @@
+import{Pa as e}from"./app-aKFA7LJp.js";var t=e(`ui5-label`,[`for`,`wrappingType`],[`required`,`showColon`],[],[]);t.displayName=`Label`;export{t};

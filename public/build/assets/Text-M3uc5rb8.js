@@ -1,1 +1,0 @@
-import{Ia as e}from"./app-BeDrNRWD.js";import"./Text-CahPfvFG.js";var t=e(`ui5-text`,[`emptyIndicatorMode`,`maxLines`],[],[],[]);t.displayName=`Text`;export{t};
