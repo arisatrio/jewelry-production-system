@@ -2,6 +2,12 @@
 
 namespace App\Providers;
 
+use App\Repositories\SecondConnectionSchema;
+use App\Repositories\SpkCompletionRepository;
+use App\Repositories\SpkProcessDateRepository;
+use App\Repositories\SpkReadRepository;
+use App\Repositories\ThirdConnectionSchema;
+use App\Support\SpkProcessSlaResolver;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Facades\DB;
@@ -15,7 +21,12 @@ class AppServiceProvider extends ServiceProvider
      */
     public function register(): void
     {
-        //
+        $this->app->scoped(SecondConnectionSchema::class);
+        $this->app->scoped(ThirdConnectionSchema::class);
+        $this->app->scoped(SpkReadRepository::class);
+        $this->app->scoped(SpkCompletionRepository::class);
+        $this->app->scoped(SpkProcessDateRepository::class);
+        $this->app->scoped(SpkProcessSlaResolver::class);
     }
 
     /**

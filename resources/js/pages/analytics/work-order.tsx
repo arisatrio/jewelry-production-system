@@ -4,6 +4,7 @@ import { ArrowDown, ArrowUp, ArrowUpDown, AlertTriangle, Eye } from 'lucide-reac
 import navigationLeftIcon from '@ui5/webcomponents-icons/dist/navigation-left-arrow.js';
 import navigationRightIcon from '@ui5/webcomponents-icons/dist/navigation-right-arrow.js';
 import { Button } from '@ui5/webcomponents-react/Button';
+import { useDashboardSpkList } from '@/hooks/use-dashboard-spk-list';
 import { CreatedDailyBarChart } from '@/components/dashboard/created-daily-bar-chart';
 import { DistributionPieChart } from '@/components/dashboard/distribution-pie-chart';
 import { ForecastClusteredBarChart } from '@/components/dashboard/forecast-clustered-bar-chart';
@@ -55,33 +56,19 @@ export type DashboardForecastItem = {
     percent: string;
 };
 
-export type DashboardStatusKey =
-    | 'draft'
-    | 'confirmed'
-    | 'inProgress'
-    | 'overdue'
-    | 'doneRangka'
-    | 'doneBarangJadi';
+export type {
+    DashboardChartKey,
+    DashboardListKey,
+    DashboardStatusKey,
+    DashboardTodayKey,
+} from '@/types/dashboard-list';
 
-export type DashboardTodayKey =
-    | 'todayCreated'
-    | 'todayInProcess'
-    | 'todayTarget'
-    | 'weekTarget'
-    | 'needsAttention'
-    | 'monthTarget'
-    | 'todayCompleted';
-
-export type DashboardChartKey =
-    | 'productionTypes'
-    | 'itemDistribution'
-    | 'bottleneck'
-    | 'forecast';
-
-export type DashboardListKey =
-    | DashboardStatusKey
-    | DashboardTodayKey
-    | DashboardChartKey;
+import type {
+    DashboardChartKey,
+    DashboardListKey,
+    DashboardStatusKey,
+    DashboardTodayKey,
+} from '@/types/dashboard-list';
 
 export type DashboardAnalytics = {
     period: {
@@ -146,9 +133,6 @@ export type DashboardAnalytics = {
         targetDoneSpk: number;
         targetPendingSpk: number;
     };
-    statusLists: Record<DashboardStatusKey, DashboardStatusSpkItem[]>;
-    todayLists: Record<DashboardTodayKey, DashboardStatusSpkItem[]>;
-    chartLists: Record<DashboardChartKey, DashboardStatusSpkItem[]>;
     productionTypes: DashboardDistributionItem[];
     itemDistribution: DashboardDistributionItem[];
     inProgressByProcess: Array<{
@@ -236,12 +220,13 @@ type WorkOrderDashboardProps = {
     };
 };
 
-export default function WorkOrderDashboard({ analytics, navigation }: WorkOrderDashboardProps) {
+export default function WorkOrderDashboard({
+    analytics,
+    filters,
+    navigation,
+}: WorkOrderDashboardProps) {
     const {
         summary,
-        statusLists,
-        todayLists,
-        chartLists,
         forecast,
         today,
         weekTarget,
@@ -258,6 +243,10 @@ export default function WorkOrderDashboard({ analytics, navigation }: WorkOrderD
         useState<DashboardSortDirection>('asc');
     const [listStatusTab, setListStatusTab] =
         useState<DashboardStatusTab>('inProgress');
+    const { openListRows, listLoading, listError } = useDashboardSpkList(
+        openList,
+        filters.month,
+    );
     const monthTargetSpk =
         summary.planningTargetSpk ??
         summary.planningDoneSpk + summary.planningPendingSpk;
@@ -461,14 +450,6 @@ export default function WorkOrderDashboard({ analytics, navigation }: WorkOrderD
                   count: needsAttentionCount,
               }
             : null);
-    const openListRows =
-        openList === null
-            ? []
-            : openList in statusLists
-              ? (statusLists[openList as DashboardStatusKey] ?? [])
-              : openList in todayLists
-                ? (todayLists[openList as DashboardTodayKey] ?? [])
-                : (chartLists[openList as DashboardChartKey] ?? []);
     const showStatusTabs =
         openList !== null && targetCardKeys.has(openList as DashboardTodayKey);
     const statusTabCounts = countDashboardStatusRowsByTab(openListRows);
@@ -482,15 +463,20 @@ export default function WorkOrderDashboard({ analytics, navigation }: WorkOrderD
     );
     const openListPeriodLabel =
         openList !== null &&
-        openList in todayLists &&
-        openList !== 'monthTarget' &&
-        openList !== 'weekTarget' &&
-        openList !== 'needsAttention'
+        (openList === 'todayCreated' ||
+            openList === 'todayInProcess' ||
+            openList === 'todayTarget' ||
+            openList === 'todayCompleted')
             ? today.label
             : openList === 'weekTarget'
               ? weekTargetLabel
               : openList === 'needsAttention' ||
-                  (openList !== null && openList in statusLists)
+                  openList === 'draft' ||
+                  openList === 'confirmed' ||
+                  openList === 'inProgress' ||
+                  openList === 'overdue' ||
+                  openList === 'doneRangka' ||
+                  openList === 'doneBarangJadi'
                 ? `Tahun ${backlogYear}`
                 : period.label;
 
@@ -925,7 +911,13 @@ export default function WorkOrderDashboard({ analytics, navigation }: WorkOrderD
                         </div>
                     ) : null}
 
-                    {statusFilteredRows.length === 0 ? (
+                    {listLoading ? (
+                        <p className="dashEmpty animate-pulse">
+                            Memuat daftar SPK…
+                        </p>
+                    ) : listError ? (
+                        <p className="dashEmpty">{listError}</p>
+                    ) : statusFilteredRows.length === 0 ? (
                         <p className="dashEmpty">
                             Tidak ada SPK untuk kategori ini.
                         </p>

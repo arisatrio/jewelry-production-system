@@ -1,17 +1,16 @@
-import { Head, Link, router } from '@inertiajs/react';
+import { Head, router } from '@inertiajs/react';
 import { useEffect, useState } from 'react';
 import {
     ArrowDown,
     ArrowUp,
     ArrowUpDown,
     AlertTriangle,
-    ChartColumn,
     Eye,
-    LayoutGrid,
 } from 'lucide-react';
 import navigationLeftIcon from '@ui5/webcomponents-icons/dist/navigation-left-arrow.js';
 import navigationRightIcon from '@ui5/webcomponents-icons/dist/navigation-right-arrow.js';
 import { Button } from '@ui5/webcomponents-react/Button';
+import { useDashboardSpkList } from '@/hooks/use-dashboard-spk-list';
 import { CreatedDailyBarChart } from '@/components/dashboard/created-daily-bar-chart';
 import { DistributionPieChart } from '@/components/dashboard/distribution-pie-chart';
 import { ForecastClusteredBarChart } from '@/components/dashboard/forecast-clustered-bar-chart';
@@ -38,7 +37,6 @@ import {
     SpkTableTipeProduksiCell,
 } from '@/components/spk/spk-list-cells';
 import { cards as dashboardCards } from '@/routes/dashboard';
-import { home } from '@/routes';
 import { show as spkShow } from '@/routes/spk';
 import {
     Dialog,
@@ -64,33 +62,19 @@ export type DashboardForecastItem = {
     percent: string;
 };
 
-export type DashboardStatusKey =
-    | 'draft'
-    | 'confirmed'
-    | 'inProgress'
-    | 'overdue'
-    | 'doneRangka'
-    | 'doneBarangJadi';
+export type {
+    DashboardChartKey,
+    DashboardListKey,
+    DashboardStatusKey,
+    DashboardTodayKey,
+} from '@/types/dashboard-list';
 
-export type DashboardTodayKey =
-    | 'todayCreated'
-    | 'todayInProcess'
-    | 'todayTarget'
-    | 'weekTarget'
-    | 'needsAttention'
-    | 'monthTarget'
-    | 'todayCompleted';
-
-export type DashboardChartKey =
-    | 'productionTypes'
-    | 'itemDistribution'
-    | 'bottleneck'
-    | 'forecast';
-
-export type DashboardListKey =
-    | DashboardStatusKey
-    | DashboardTodayKey
-    | DashboardChartKey;
+import type {
+    DashboardChartKey,
+    DashboardListKey,
+    DashboardStatusKey,
+    DashboardTodayKey,
+} from '@/types/dashboard-list';
 
 export type DashboardAnalytics = {
     period: {
@@ -155,9 +139,6 @@ export type DashboardAnalytics = {
         targetDoneSpk: number;
         targetPendingSpk: number;
     };
-    statusLists: Record<DashboardStatusKey, DashboardStatusSpkItem[]>;
-    todayLists: Record<DashboardTodayKey, DashboardStatusSpkItem[]>;
-    chartLists: Record<DashboardChartKey, DashboardStatusSpkItem[]>;
     productionTypes: DashboardDistributionItem[];
     itemDistribution: DashboardDistributionItem[];
     inProgressByProcess: Array<{
@@ -248,9 +229,6 @@ type WelcomeProps = {
 export default function Welcome({ analytics, filters, navigation }: WelcomeProps) {
     const {
         summary,
-        statusLists,
-        todayLists,
-        chartLists,
         forecast,
         today,
         weekTarget,
@@ -267,6 +245,10 @@ export default function Welcome({ analytics, filters, navigation }: WelcomeProps
         useState<DashboardSortDirection>('asc');
     const [listStatusTab, setListStatusTab] =
         useState<DashboardStatusTab>('inProgress');
+    const { openListRows, listLoading, listError } = useDashboardSpkList(
+        openList,
+        filters.month,
+    );
     const monthTargetSpk =
         summary.planningTargetSpk ??
         summary.planningDoneSpk + summary.planningPendingSpk;
@@ -470,14 +452,6 @@ export default function Welcome({ analytics, filters, navigation }: WelcomeProps
                   count: needsAttentionCount,
               }
             : null);
-    const openListRows =
-        openList === null
-            ? []
-            : openList in statusLists
-              ? (statusLists[openList as DashboardStatusKey] ?? [])
-              : openList in todayLists
-                ? (todayLists[openList as DashboardTodayKey] ?? [])
-                : (chartLists[openList as DashboardChartKey] ?? []);
     const showStatusTabs =
         openList !== null && targetCardKeys.has(openList as DashboardTodayKey);
     const statusTabCounts = countDashboardStatusRowsByTab(openListRows);
@@ -491,15 +465,20 @@ export default function Welcome({ analytics, filters, navigation }: WelcomeProps
     );
     const openListPeriodLabel =
         openList !== null &&
-        openList in todayLists &&
-        openList !== 'monthTarget' &&
-        openList !== 'weekTarget' &&
-        openList !== 'needsAttention'
+        (openList === 'todayCreated' ||
+            openList === 'todayInProcess' ||
+            openList === 'todayTarget' ||
+            openList === 'todayCompleted')
             ? today.label
             : openList === 'weekTarget'
               ? weekTargetLabel
               : openList === 'needsAttention' ||
-                  (openList !== null && openList in statusLists)
+                  openList === 'draft' ||
+                  openList === 'confirmed' ||
+                  openList === 'inProgress' ||
+                  openList === 'overdue' ||
+                  openList === 'doneRangka' ||
+                  openList === 'doneBarangJadi'
                 ? `Tahun ${backlogYear}`
                 : period.label;
 
@@ -546,44 +525,11 @@ export default function Welcome({ analytics, filters, navigation }: WelcomeProps
             <Head title="Dashboard" />
 
             <div className="dashShell">
-                <header className="dashPageHeader woKanbanPageHeader">
-                    <div className="woKanbanPageHeaderStart">
+                <header className="dashPageHeader">
+                    <div>
                         <h1 className="dashPageTitle">Dashboard</h1>
                     </div>
-                    <div className="woKanbanPageHeaderCenter">
-                        <div
-                            className="woKanbanViewSwitch"
-                            role="group"
-                            aria-label="Tampilan Dashboard"
-                        >
-                            <span
-                                className="woKanbanViewSwitchLink is-active"
-                                aria-current="page"
-                            >
-                                <ChartColumn
-                                    aria-hidden="true"
-                                    className="woKanbanViewSwitchIcon"
-                                />
-                                Dashboard
-                            </span>
-                            <Link
-                                href={home.url({
-                                    query: {
-                                        month: filters.month,
-                                    },
-                                })}
-                                className="woKanbanViewSwitchLink"
-                                prefetch
-                            >
-                                <LayoutGrid
-                                    aria-hidden="true"
-                                    className="woKanbanViewSwitchIcon"
-                                />
-                                Kanban
-                            </Link>
-                        </div>
-                    </div>
-                    <div className="dashHeaderActions woKanbanPageHeaderEnd">
+                    <div className="dashHeaderActions">
                         <button
                             type="button"
                             className={
@@ -967,7 +913,13 @@ export default function Welcome({ analytics, filters, navigation }: WelcomeProps
                         </div>
                     ) : null}
 
-                    {statusFilteredRows.length === 0 ? (
+                    {listLoading ? (
+                        <p className="dashEmpty animate-pulse">
+                            Memuat daftar SPK…
+                        </p>
+                    ) : listError ? (
+                        <p className="dashEmpty">{listError}</p>
+                    ) : statusFilteredRows.length === 0 ? (
                         <p className="dashEmpty">
                             Tidak ada SPK untuk kategori ini.
                         </p>

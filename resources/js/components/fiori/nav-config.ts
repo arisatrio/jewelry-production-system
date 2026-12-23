@@ -69,7 +69,6 @@ export const defaultModuleNavItems: ShellNavItem[] = [
 export const defaultAnalyticsSubmenus: ShellNavItem[] = [
     { text: 'Work Order', href: workOrder.url() },
     { text: 'Yearly KPI', href: yearlyKpi.url() },
-    { text: 'Dashboard Kanban', href: home.url() },
     { text: 'Shop Floor', href: shopFloor.url() },
     { text: 'Material & Yield', href: materialYield.url() },
     { text: 'Performance Pengrajin', href: craftsmanPerformance.url() },
