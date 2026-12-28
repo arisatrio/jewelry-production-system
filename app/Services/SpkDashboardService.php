@@ -2,18 +2,13 @@
 
 namespace App\Services;
 
-use App\Repositories\SpkCompletionRepository;
-use App\Repositories\SpkReadRepository;
-use App\Repositories\ThirdConnectionSchema;
-use App\Support\SpkDashboardAnalytics;
+use App\Services\Dashboard\SpkDashboardReportFactory;
 use Carbon\CarbonInterface;
 
 final class SpkDashboardService
 {
     public function __construct(
-        private ThirdConnectionSchema $schema,
-        private SpkReadRepository $spkRead,
-        private SpkCompletionRepository $completions,
+        private SpkDashboardReportFactory $reports,
     ) {}
 
     /**
@@ -21,7 +16,7 @@ final class SpkDashboardService
      */
     public function summarize(?CarbonInterface $month = null): array
     {
-        return $this->analytics($month)->summarize();
+        return $this->reports->forMonth($month)->summarize();
     }
 
     /**
@@ -29,7 +24,7 @@ final class SpkDashboardService
      */
     public function summarizeWithoutLists(?CarbonInterface $month = null): array
     {
-        return $this->analytics($month)->summarizeWithoutLists();
+        return $this->reports->forMonth($month)->summarizeWithoutLists();
     }
 
     /**
@@ -41,7 +36,7 @@ final class SpkDashboardService
      */
     public function summarizeLists(?CarbonInterface $month = null): array
     {
-        return $this->analytics($month)->summarizeLists();
+        return $this->reports->forMonth($month)->summarizeLists();
     }
 
     /**
@@ -49,7 +44,7 @@ final class SpkDashboardService
      */
     public function summarizeList(string $key, ?CarbonInterface $month = null): array
     {
-        return $this->analytics($month)->resolveDashboardList($key);
+        return $this->reports->forMonth($month)->resolveDashboardList($key);
     }
 
     /**
@@ -57,7 +52,7 @@ final class SpkDashboardService
      */
     public function summarizeMaterialYield(?CarbonInterface $month = null): array
     {
-        return $this->analytics($month)->summarizeMaterialYield();
+        return $this->reports->forMonth($month)->summarizeMaterialYield();
     }
 
     /**
@@ -65,7 +60,7 @@ final class SpkDashboardService
      */
     public function summarizeShopFloor(?CarbonInterface $month = null): array
     {
-        return $this->analytics($month)->summarizeShopFloor();
+        return $this->reports->forMonth($month)->summarizeShopFloor();
     }
 
     /**
@@ -73,7 +68,7 @@ final class SpkDashboardService
      */
     public function summarizeCraftsmanPerformance(?CarbonInterface $month = null): array
     {
-        return $this->analytics($month)->summarizeCraftsmanPerformance();
+        return $this->reports->forMonth($month)->summarizeCraftsmanPerformance();
     }
 
     /**
@@ -81,7 +76,7 @@ final class SpkDashboardService
      */
     public function summarizeSkuOutput(?CarbonInterface $month = null): array
     {
-        return $this->analytics($month)->summarizeSkuOutput();
+        return $this->reports->forMonth($month)->summarizeSkuOutput();
     }
 
     /**
@@ -89,16 +84,6 @@ final class SpkDashboardService
      */
     public function summarizeYearlyKpi(int $year): array
     {
-        return $this->analytics()->summarizeYearlyKpi($year);
-    }
-
-    private function analytics(?CarbonInterface $month = null): SpkDashboardAnalytics
-    {
-        return new SpkDashboardAnalytics(
-            $month,
-            $this->schema,
-            $this->spkRead,
-            $this->completions,
-        );
+        return $this->reports->forMonth()->summarizeYearlyKpi($year);
     }
 }

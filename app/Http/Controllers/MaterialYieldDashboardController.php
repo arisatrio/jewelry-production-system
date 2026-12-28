@@ -2,7 +2,7 @@
 
 namespace App\Http\Controllers;
 
-use App\Support\SpkMaterialYieldAnalytics;
+use App\Services\SpkDashboardService;
 use Carbon\Carbon;
 use Carbon\CarbonInterface;
 use Illuminate\Http\Request;
@@ -11,13 +11,17 @@ use Inertia\Response;
 
 class MaterialYieldDashboardController extends Controller
 {
+    public function __construct(
+        private SpkDashboardService $dashboard,
+    ) {}
+
     /**
      * Display the material & yield analytics dashboard.
      */
     public function index(Request $request): Response
     {
         $month = $this->resolveMonth($request->string('month')->toString());
-        $analytics = (new SpkMaterialYieldAnalytics($month))->summarize();
+        $analytics = $this->dashboard->summarizeMaterialYield($month);
 
         $previousMonth = $month->copy()->subMonthNoOverflow()->startOfMonth();
         $nextMonth = $month->copy()->addMonthNoOverflow()->startOfMonth();

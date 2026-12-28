@@ -2,6 +2,7 @@
 
 namespace App\Support;
 
+use App\Services\Dashboard\SpkDashboardReportFactory;
 use Carbon\CarbonInterface;
 
 class SpkCraftsmanPerformanceAnalytics
@@ -13,7 +14,9 @@ class SpkCraftsmanPerformanceAnalytics
      */
     public function summarize(): array
     {
-        return (new SpkDashboardAnalytics($this->month))->summarizeCraftsmanPerformance();
+        return app(SpkDashboardReportFactory::class)
+            ->forMonth($this->month)
+            ->summarizeCraftsmanPerformance();
     }
 
     /**
@@ -21,6 +24,8 @@ class SpkCraftsmanPerformanceAnalytics
      */
     public function listJobs(int $craftsmanId, ?string $processTableKey): array
     {
-        return (new SpkDashboardAnalytics($this->month))->listCraftsmanPerformanceJobs($craftsmanId, $processTableKey);
+        return app(SpkDashboardReportFactory::class)
+            ->forMonth($this->month)
+            ->listCraftsmanPerformanceJobs($craftsmanId, $processTableKey);
     }
 }
