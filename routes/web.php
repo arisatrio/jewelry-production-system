@@ -242,6 +242,8 @@ Route::middleware(['auth'])->group(function () {
         ->name('spk.show-status');
     Route::get('spk/status-list/{statusKey}', [ProductionController::class, 'statusList'])
         ->name('spk.status-list');
+    Route::get('spk/open-by-sku', [ProductionController::class, 'openSkuList'])
+        ->name('spk.open-by-sku');
     Route::get('spk/process-queue/{module}/{queue}', [ProductionController::class, 'processQueueList'])
         ->whereIn('module', ['jewelcad', 'resin', 'coran', 'finishing', 'poles-rangka', 'pasang-batu', 'poles-chrome'])
         ->whereIn('queue', ['pending', 'inProgress', 'completed'])

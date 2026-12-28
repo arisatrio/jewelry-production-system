@@ -196,16 +196,45 @@ class SkuMaster extends Model
     }
 
     /**
-     * Display URL for SKU design image (design_image preferred).
+     * Display URL for SKU design image (design_image, image_filename, image_url).
      */
     public function resolvedImageUrl(?string $baseUrl = null): ?string
     {
-        $reference = $this->resolvedImageReference();
+        foreach ($this->imageReferenceCandidates() as $reference) {
+            $url = $this->absoluteImageUrlForReference($reference, $baseUrl);
 
-        if ($reference === null) {
-            return null;
+            if ($url !== null) {
+                return $url;
+            }
         }
 
+        return null;
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function imageReferenceCandidates(): array
+    {
+        $candidates = [];
+
+        foreach ([
+            $this->design_image,
+            $this->image_filename,
+            $this->image_url,
+        ] as $value) {
+            $reference = trim(str_replace('\\', '/', (string) ($value ?? '')));
+
+            if ($reference !== '' && $reference !== '-') {
+                $candidates[] = $reference;
+            }
+        }
+
+        return $candidates;
+    }
+
+    private function absoluteImageUrlForReference(string $reference, ?string $baseUrl): ?string
+    {
         if (
             str_starts_with($reference, 'http://')
             || str_starts_with($reference, 'https://')
@@ -225,27 +254,25 @@ class SkuMaster extends Model
     }
 
     /**
-     * Filename copied to SPK file_name when no upload is provided.
+     * Value copied to SPK file_name when no upload is provided (same priority as display).
      */
     public function resolvedImageFileName(): ?string
     {
-        $fileName = trim(str_replace('\\', '/', (string) ($this->image_filename ?? '')));
+        $candidates = $this->imageReferenceCandidates();
 
-        if ($fileName !== '') {
-            return $fileName;
-        }
-
-        $reference = trim(str_replace('\\', '/', (string) ($this->design_image ?? '')));
-
-        if ($reference === '') {
+        if ($candidates === []) {
             return null;
         }
 
-        if (str_contains($reference, '://')) {
-            $path = parse_url($reference, PHP_URL_PATH);
-            $basename = is_string($path) ? basename($path) : '';
+        $reference = $candidates[0];
 
-            return $basename !== '' && $basename !== '.' ? $basename : null;
+        if (
+            str_starts_with($reference, 'http://')
+            || str_starts_with($reference, 'https://')
+            || str_starts_with($reference, '//')
+            || str_starts_with($reference, '/')
+        ) {
+            return $reference;
         }
 
         return ltrim($reference, '/');

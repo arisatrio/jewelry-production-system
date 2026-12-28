@@ -370,6 +370,87 @@ test('spk create without a request stock number does not call the store api', fu
         ?->delete();
 });
 
+test('spk create copies sku master design image url to file name', function () {
+    $category = SkuPrefixCategory::query()->active()->orderBy('id')->first()
+        ?? SkuPrefixCategory::query()->create([
+            'category' => 'TEST '.fake()->unique()->lexify('????'),
+            'prefix' => strtoupper(fake()->unique()->lexify('???')),
+            'usage_count' => 0,
+            'is_active' => 1,
+        ]);
+    $imageUrl = 'https://cdn.example.com/sku-design.png';
+    $sku = SkuMaster::factory()->create([
+        'category_prefix_id' => $category->id,
+        'design_image' => $imageUrl,
+    ]);
+
+    $payload = validSpkStorePayload([
+        'category_prefix_id' => $category->id,
+        'sku_id' => $sku->id,
+        'description' => 'Copy SKU URL image on create',
+    ]);
+
+    $this->post(route('spk.store'), $payload)->assertRedirect();
+
+    $production = Production::query()
+        ->notDeleted()
+        ->where('description', 'Copy SKU URL image on create')
+        ->orderByDesc('row_id')
+        ->first();
+
+    expect($production)->not->toBeNull()
+        ->and($production->file_name)->toBe($imageUrl);
+
+    $this->get(route('spk.show', $production->spk_no))
+        ->assertOk()
+        ->assertInertia(fn ($page) => $page
+            ->where('item.imageUrl', $imageUrl)
+        );
+
+    $production->delete();
+    $sku->delete();
+});
+
+test('spk create copies design_image not legacy image_filename when both exist', function () {
+    $category = SkuPrefixCategory::query()->active()->orderBy('id')->first()
+        ?? SkuPrefixCategory::query()->create([
+            'category' => 'TEST '.fake()->unique()->lexify('????'),
+            'prefix' => strtoupper(fake()->unique()->lexify('???')),
+            'usage_count' => 0,
+            'is_active' => 1,
+        ]);
+    $imageUrl = 'https://cdn.example.com/primary-design.png';
+    $sku = SkuMaster::factory()->create([
+        'category_prefix_id' => $category->id,
+        'design_image' => $imageUrl,
+        'image_filename' => 'legacy-only-basename.jpg',
+    ]);
+
+    $payload = validSpkStorePayload([
+        'category_prefix_id' => $category->id,
+        'sku_id' => $sku->id,
+        'description' => 'Copy design image not basename',
+    ]);
+
+    $this->post(route('spk.store'), $payload)->assertRedirect();
+
+    $production = Production::query()
+        ->notDeleted()
+        ->where('description', 'Copy design image not basename')
+        ->orderByDesc('row_id')
+        ->first();
+
+    expect($production)->not->toBeNull()
+        ->and($production->file_name)->toBe($imageUrl);
+
+    $this->get(route('spk.show', $production->spk_no))
+        ->assertOk()
+        ->assertInertia(fn ($page) => $page->where('item.imageUrl', $imageUrl));
+
+    $production->delete();
+    $sku->delete();
+});
+
 test('spk create copies sku master image filename to file name', function () {
     $category = SkuPrefixCategory::query()->active()->orderBy('id')->first()
         ?? SkuPrefixCategory::query()->create([

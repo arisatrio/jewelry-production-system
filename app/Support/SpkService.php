@@ -486,9 +486,18 @@ class SpkService
 
             $uploadedImageFileName = null;
 
+            $skuChanged = $sku !== null
+                && (int) $production->sku_id !== (int) $sku->id;
+
             if ($file !== null) {
                 $uploadedImageFileName = $this->storeProductionImage($file);
                 $attributes['file_name'] = $uploadedImageFileName;
+            } elseif ($sku !== null && (blank($production->file_name) || $skuChanged)) {
+                $skuImageFileName = $this->resolveSkuImageFileName($sku);
+
+                if ($skuImageFileName !== null) {
+                    $attributes['file_name'] = $skuImageFileName;
+                }
             }
 
             $production->update($attributes);

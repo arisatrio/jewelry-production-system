@@ -6,6 +6,7 @@ use App\Exceptions\StoreStockSpkSyncException;
 use App\Http\Requests\AssignProductionSkuRequest;
 use App\Http\Requests\AssignStoreStockSpkRequest;
 use App\Http\Requests\BulkUpdateSpkStatusRequest;
+use App\Http\Requests\CheckSpkOpenSkuListRequest;
 use App\Http\Requests\PrintSpkChainReceiptRequest;
 use App\Http\Requests\PrintSpkComponentReceiptRequest;
 use App\Http\Requests\PrintSpkReceiptRequest;
@@ -653,6 +654,33 @@ class ProductionController extends Controller
             $request,
             $query,
             $this->backlogStatusFilterLabel($statusKey),
+        );
+    }
+
+    /**
+     * Daftar SPK OPEN (belum DONE barang jadi) dengan SKU yang sama — peringatan saat simpan draft.
+     */
+    public function openSkuList(CheckSpkOpenSkuListRequest $request): JsonResponse
+    {
+        $validated = $request->validated();
+        $skuId = (int) $validated['sku_id'];
+        $exceptRowId = (int) ($validated['except_row_id'] ?? 0);
+        $relatedSkuIds = app(SpkStatusOrder::class)->relatedSkuIds($skuId);
+
+        $query = Production::query()
+            ->notDeleted()
+            ->whereIn('sku_id', $relatedSkuIds)
+            ->when(
+                $exceptRowId > 0,
+                fn (Builder $builder): Builder => $builder->where('row_id', '!=', $exceptRowId),
+            );
+
+        app(SpkDashboardAnalytics::class)->constrainToNotDoneBarangJadi($query);
+
+        return $this->spkListModalResponse(
+            $request,
+            $query,
+            'SPK OPEN dengan SKU sama',
         );
     }
 
@@ -3484,7 +3512,7 @@ class ProductionController extends Controller
                 : null,
             'typeCode' => $typeCode !== '' ? $typeCode : null,
             'productItemName' => $productItemName !== '' ? $productItemName : null,
-            'spkImageUrl' => SpkItemImageUrl::fromFileName($production->file_name),
+            'spkImageUrl' => SpkItemImageUrl::forProduction($production),
             'fotoBrjImageUrl' => SpkItemImageUrl::fromFotoBrj($production->foto_brj),
             'createdBy' => filled($production->created_by) ? (string) $production->created_by : null,
             'targetDaysLeft' => $production->estimated_delivery_time !== null
@@ -4863,7 +4891,7 @@ class ProductionController extends Controller
 
     private function itemImageUrl(Production $production): ?string
     {
-        return SpkItemImageUrl::fromFileName($production->file_name);
+        return SpkItemImageUrl::forProduction($production);
     }
 
     private function itemDescriptionForPrint(Production $production): ?string

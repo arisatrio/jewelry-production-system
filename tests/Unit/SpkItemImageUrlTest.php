@@ -25,3 +25,15 @@ test('local paths resolve to public storage', function () {
     expect(SpkItemImageUrl::fromFileName('spk\\10\\file.jpg'))->toBe('/storage/spk/10/file.jpg')
         ->and(SpkItemImageUrl::fromFileName('/storage/spk/10/file.jpg'))->toBe('/storage/spk/10/file.jpg');
 });
+
+test('protocol relative urls resolve with https scheme', function () {
+    expect(SpkItemImageUrl::fromFileName('//cdn.example.com/item.jpg'))
+        ->toBe('https://cdn.example.com/item.jpg');
+});
+
+test('bucket relative paths resolve to production image base url', function () {
+    config(['spk.production_image_base_url' => 'https://storage.googleapis.com/system-mahakarya/produksi/']);
+
+    expect(SpkItemImageUrl::fromFileName('designs/item-001.jpg'))
+        ->toBe('https://storage.googleapis.com/system-mahakarya/produksi/designs/item-001.jpg');
+});

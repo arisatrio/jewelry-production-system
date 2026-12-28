@@ -301,9 +301,8 @@ export function SpkItemImageColumn({
     spkNo?: string | null;
 }) {
     const [previewOpen, setPreviewOpen] = useState(false);
-    const [failedUrl, setFailedUrl] = useState<string | null>(null);
     const imageUrl = item.imageUrl;
-    const hasImage = Boolean(imageUrl) && failedUrl !== imageUrl;
+    const hasImage = Boolean(imageUrl);
     const modalTitle = spkNo ? `Gambar SPK · ${spkNo}` : 'Gambar SPK';
     const imageAlt =
         item.name !== '-' ? `Gambar ${item.name}` : 'Gambar item';
@@ -320,15 +319,7 @@ export function SpkItemImageColumn({
                             title={modalTitle}
                             onClick={() => setPreviewOpen(true)}
                         >
-                            <img
-                                src={imageUrl ?? ''}
-                                alt={imageAlt}
-                                onError={() => {
-                                    if (imageUrl) {
-                                        setFailedUrl(imageUrl);
-                                    }
-                                }}
-                            />
+                            <img src={imageUrl ?? ''} alt={imageAlt} />
                         </button>
                         <Dialog
                             open={previewOpen}

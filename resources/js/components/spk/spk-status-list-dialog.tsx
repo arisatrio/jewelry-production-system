@@ -88,7 +88,7 @@ export function SpkStatusListDialog({
     );
 }
 
-function SpkStatusListBody({
+export function SpkStatusListBody({
     listUrl,
     detailStatus,
     documentUrl,

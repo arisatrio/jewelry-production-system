@@ -2,6 +2,8 @@
 
 namespace App\Support;
 
+use App\Models\Production;
+
 class SpkItemImageUrl
 {
     /**
@@ -26,7 +28,20 @@ class SpkItemImageUrl
         if (
             str_starts_with($path, 'http://')
             || str_starts_with($path, 'https://')
+            || str_starts_with($path, '//')
         ) {
+            return str_starts_with($path, '//')
+                ? 'https:'.$path
+                : $path;
+        }
+
+        if (str_starts_with($path, '/')) {
+            $absolutePath = rtrim($path, '/');
+
+            if ($absolutePath === '' || $absolutePath === '/storage') {
+                return null;
+            }
+
             return $path;
         }
 
@@ -37,13 +52,46 @@ class SpkItemImageUrl
             return null;
         }
 
-        if (str_contains($path, '/')) {
+        if (str_starts_with($path, 'spk/')) {
             return '/storage/'.$path;
         }
 
         $base = rtrim((string) config('spk.production_image_base_url'), '/').'/';
 
         return $base.$path;
+    }
+
+    public static function forProduction(Production $production): ?string
+    {
+        $production->loadMissing('sku');
+
+        $skuUrl = $production->sku?->resolvedImageUrl();
+        $fromFile = self::fromFileName($production->file_name);
+
+        if ($skuUrl === null) {
+            return $fromFile;
+        }
+
+        if ($fromFile === null) {
+            return $skuUrl;
+        }
+
+        if ($fromFile === $skuUrl) {
+            return $skuUrl;
+        }
+
+        $stored = trim(str_replace('\\', '/', (string) $production->file_name));
+
+        if ($stored !== '' && self::looksLikeUploadedProductionImage($stored)) {
+            return $fromFile;
+        }
+
+        return $skuUrl;
+    }
+
+    private static function looksLikeUploadedProductionImage(string $stored): bool
+    {
+        return preg_match('/^\d+\.[a-z0-9]{2,5}$/i', $stored) === 1;
     }
 
     /**

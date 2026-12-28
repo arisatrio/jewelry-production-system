@@ -23,6 +23,7 @@ import { Text } from '@ui5/webcomponents-react/Text';
 import { TextArea } from '@ui5/webcomponents-react/TextArea';
 import ProductionController from '@/actions/App/Http/Controllers/ProductionController';
 import { SpkCreateSelectorDialog } from '@/components/spk/spk-create-selector-dialog';
+import { SpkOpenSkuConflictDialog } from '@/components/spk/spk-open-sku-conflict-dialog';
 import {
     mapProductionChainsToForm,
     SpkFormChainListCard,
@@ -43,6 +44,7 @@ import {
 } from '@/components/spk/spk-stone-list';
 import {
     index as spkIndex,
+    openBySku as spkOpenBySku,
     show as spkShow,
     store,
     submit as spkSubmitRoute,
@@ -509,11 +511,17 @@ function resolveProductionFileUrl(
 
     const normalized = path.replace(/^\/?storage\//, '').replace(/^\/+/, '');
 
-    if (normalized.includes('/')) {
+    if (normalized.startsWith('spk/')) {
         return `${window.location.origin}/storage/${normalized}`;
     }
 
     const base = baseUrl.trim().replace(/\/+$/, '');
+
+    if (normalized.includes('/')) {
+        return base !== ''
+            ? `${base}/${normalized}`
+            : `${window.location.origin}/${normalized}`;
+    }
 
     return base !== '' ? `${base}/${normalized}` : normalized;
 }
@@ -744,6 +752,10 @@ export default function SpkFormPage({
     const [referenceSearch, setReferenceSearch] = useState('');
     const [loadingRequestOrders, setLoadingRequestOrders] = useState(false);
     const [loadingReferences, setLoadingReferences] = useState(false);
+    const [openSkuConflictOpen, setOpenSkuConflictOpen] = useState(false);
+    const [openSkuConflictRequestId, setOpenSkuConflictRequestId] =
+        useState(0);
+    const [checkingOpenSku, setCheckingOpenSku] = useState(false);
     const [selectedSkuId, setSelectedSkuId] = useState(() => initialSkuId);
     const [productItemText, setProductItemText] = useState(
         () => initialSku?.label ?? '',
@@ -791,12 +803,14 @@ export default function SpkFormPage({
     }, [data.category_prefix_id, skuOptions]);
 
     const selectedSku = useMemo(() => {
-        if (!selectedSkuId) {
+        const skuId = data.sku_id || selectedSkuId;
+
+        if (!skuId) {
             return null;
         }
 
-        return skuOptions.find((sku) => sku.value === selectedSkuId) ?? null;
-    }, [skuOptions, selectedSkuId]);
+        return skuOptions.find((sku) => sku.value === skuId) ?? null;
+    }, [skuOptions, data.sku_id, selectedSkuId]);
 
     const [uploadPreviewUrl, setUploadPreviewUrl] = useState<string | null>(
         null,
@@ -828,16 +842,54 @@ export default function SpkFormPage({
         [production.fileName, productionImageBaseUrl],
     );
 
-    const itemImageUrl =
-        uploadPreviewUrl ?? productionFileUrl ?? selectedSku?.imageUrl ?? null;
+    const skuImageUrl = selectedSku?.imageUrl ?? null;
+
+    const savedSkuId = production.skuId ?? '';
+    const activeSkuId = data.sku_id || selectedSkuId;
+    const skuDiffersFromSaved =
+        !isNew &&
+        Boolean(activeSkuId) &&
+        activeSkuId !== savedSkuId;
+
+    const [preferSkuImagePreview, setPreferSkuImagePreview] = useState(false);
+
+    useEffect(() => {
+        setPreferSkuImagePreview(false);
+    }, [activeSkuId, production.fileName, data.file, uploadPreviewUrl]);
+
+    const useSkuImageForPreview =
+        preferSkuImagePreview || skuDiffersFromSaved;
+
+    const itemImageUrl = useMemo(() => {
+        if (uploadPreviewUrl) {
+            return uploadPreviewUrl;
+        }
+
+        if (useSkuImageForPreview && skuImageUrl) {
+            return skuImageUrl;
+        }
+
+        if (productionFileUrl) {
+            return productionFileUrl;
+        }
+
+        return skuImageUrl;
+    }, [
+        uploadPreviewUrl,
+        useSkuImageForPreview,
+        skuImageUrl,
+        productionFileUrl,
+    ]);
 
     const imagePreviewHint = uploadPreviewUrl
         ? 'Menampilkan preview gambar yang baru diunggah.'
-        : productionFileUrl
-          ? 'Menampilkan gambar dari file SPK.'
-          : selectedSku?.imageUrl
-            ? 'Menampilkan gambar dari design_image SKU.'
-            : null;
+        : useSkuImageForPreview && skuImageUrl
+          ? 'Menampilkan gambar dari design_image SKU.'
+          : productionFileUrl
+            ? 'Menampilkan gambar dari file SPK.'
+            : skuImageUrl
+              ? 'Menampilkan gambar dari design_image SKU.'
+              : null;
 
     const showMasterSkuSyncAlert =
         isGoldWeightChangedFromMaster(
@@ -1132,15 +1184,37 @@ export default function SpkFormPage({
             gold_weight: sku.goldWeight || '0',
             jwcad_3d: sku.jwcad3d || '',
         });
+
+        if (!isNew && sku.imageUrl) {
+            setPreferSkuImagePreview(true);
+        }
     };
 
-    const submit = (event: React.FormEvent) => {
-        event.preventDefault();
+    const openSkuListUrl = useMemo(() => {
+        const skuId = Number.parseInt(
+            selectedSkuId || data.sku_id || '0',
+            10,
+        );
 
-        if (!canEdit && !isNew) {
-            return;
+        if (!Number.isFinite(skuId) || skuId <= 0) {
+            return null;
         }
 
+        return spkOpenBySku.url({
+            query: {
+                sku_id: skuId,
+                except_row_id:
+                    !isNew && production.id ? production.id : undefined,
+            },
+        });
+    }, [
+        data.sku_id,
+        isNew,
+        production.id,
+        selectedSkuId,
+    ]);
+
+    const applySaveTransform = () => {
         transform((formData) => ({
             ...formData,
             stones: formStones.map((stone) => ({
@@ -1166,6 +1240,10 @@ export default function SpkFormPage({
                 size: component.size,
             })),
         }));
+    };
+
+    const saveDraft = () => {
+        applySaveTransform();
 
         if (isNew) {
             post(store.url(), {
@@ -1180,6 +1258,62 @@ export default function SpkFormPage({
             forceFormData: true,
             preserveScroll: true,
         });
+    };
+
+    const submit = (event: React.FormEvent) => {
+        event.preventDefault();
+
+        if (!canEdit && !isNew) {
+            return;
+        }
+
+        if (openSkuListUrl === null) {
+            saveDraft();
+
+            return;
+        }
+
+        setCheckingOpenSku(true);
+
+        void fetch(openSkuListUrl, {
+            headers: {
+                Accept: 'application/json',
+                'X-Requested-With': 'XMLHttpRequest',
+            },
+            credentials: 'same-origin',
+        })
+            .then(async (response) => {
+                if (!response.ok) {
+                    throw new Error(`HTTP ${response.status}`);
+                }
+
+                const payload = (await response.json()) as {
+                    meta?: { total?: number };
+                };
+                const total = payload.meta?.total ?? 0;
+
+                if (total > 0) {
+                    setOpenSkuConflictRequestId((id) => id + 1);
+                    setOpenSkuConflictOpen(true);
+
+                    return;
+                }
+
+                saveDraft();
+            })
+            .catch(() => {
+                toast.error(
+                    'Gagal memeriksa SPK OPEN dengan SKU sama. Silakan coba lagi.',
+                );
+            })
+            .finally(() => {
+                setCheckingOpenSku(false);
+            });
+    };
+
+    const confirmSaveDespiteOpenSku = () => {
+        setOpenSkuConflictOpen(false);
+        saveDraft();
     };
 
     const submitToManager = (): void => {
@@ -1426,9 +1560,13 @@ export default function SpkFormPage({
                                         className="spkFioriFormCardBtnYellow"
                                         icon={saveIcon}
                                         type="Submit"
-                                        disabled={processing || (!isNew && !canEdit)}
+                                        disabled={
+                                            processing ||
+                                            checkingOpenSku ||
+                                            (!isNew && !canEdit)
+                                        }
                                     >
-                                        {processing
+                                        {processing || checkingOpenSku
                                             ? 'Menyimpan...'
                                             : 'Simpan Draft'}
                                     </Button>
@@ -2005,23 +2143,6 @@ export default function SpkFormPage({
 
                                                     if (!nextText.trim()) {
                                                         handleSkuChange('');
-
-                                                        return;
-                                                    }
-
-                                                    const selected =
-                                                        skuOptionsForCategory.find(
-                                                            (option) =>
-                                                                option.value ===
-                                                                selectedSkuId,
-                                                        );
-
-                                                    if (
-                                                        selected &&
-                                                        selected.label !== nextText
-                                                    ) {
-                                                        setSelectedSkuId('');
-                                                        setData('sku_id', '');
                                                     }
                                                 }}
                                                 onSelectionChange={(event) => {
@@ -2146,6 +2267,17 @@ export default function SpkFormPage({
                                                             ? `Gambar ${selectedSku.label}`
                                                             : 'Gambar item'
                                                     }
+                                                    onError={() => {
+                                                        if (
+                                                            skuImageUrl &&
+                                                            itemImageUrl !==
+                                                                skuImageUrl
+                                                        ) {
+                                                            setPreferSkuImagePreview(
+                                                                true,
+                                                            );
+                                                        }
+                                                    }}
                                                 />
                                             </div>
                                         ) : (
@@ -2739,6 +2871,16 @@ export default function SpkFormPage({
 
                     setReferenceOpen(false);
                 }}
+            />
+
+            <SpkOpenSkuConflictDialog
+                open={openSkuConflictOpen}
+                onOpenChange={setOpenSkuConflictOpen}
+                listUrl={openSkuListUrl}
+                requestId={openSkuConflictRequestId}
+                skuLabel={productItemText.trim() || undefined}
+                confirming={processing}
+                onConfirm={confirmSaveDespiteOpenSku}
             />
         </>
     );
