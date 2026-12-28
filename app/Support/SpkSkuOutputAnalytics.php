@@ -2,6 +2,7 @@
 
 namespace App\Support;
 
+use App\Services\Dashboard\SpkDashboardReportFactory;
 use Carbon\CarbonInterface;
 
 class SpkSkuOutputAnalytics
@@ -13,6 +14,8 @@ class SpkSkuOutputAnalytics
      */
     public function summarize(): array
     {
-        return (new SpkDashboardAnalytics($this->month))->summarizeSkuOutput();
+        return app(SpkDashboardReportFactory::class)
+            ->forMonth($this->month)
+            ->summarizeSkuOutput();
     }
 }

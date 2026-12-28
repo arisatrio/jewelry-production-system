@@ -1,6 +1,6 @@
 <?php
 
-use App\Support\SpkDashboardAnalytics;
+use App\Services\Dashboard\DashboardListKey;
 use Illuminate\Support\Facades\DB;
 
 test('dashboard spk list returns rows for a valid key', function () {
@@ -22,7 +22,7 @@ test('dashboard spk list rejects unknown keys', function () {
 });
 
 test('dashboard spk list accepts every configured bucket key', function () {
-    foreach (SpkDashboardAnalytics::DASHBOARD_LIST_KEYS as $key) {
+    foreach (DashboardListKey::KEYS as $key) {
         $this->getJson(route('dashboard.spk-list', [
             'key' => $key,
             'month' => now()->format('Y-m'),

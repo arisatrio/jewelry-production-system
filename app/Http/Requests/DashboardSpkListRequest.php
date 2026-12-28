@@ -2,7 +2,7 @@
 
 namespace App\Http\Requests;
 
-use App\Support\SpkDashboardAnalytics;
+use App\Services\Dashboard\DashboardListKey;
 use Illuminate\Contracts\Validation\ValidationRule;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
@@ -20,7 +20,7 @@ class DashboardSpkListRequest extends FormRequest
     public function rules(): array
     {
         return [
-            'key' => ['required', 'string', Rule::in(SpkDashboardAnalytics::DASHBOARD_LIST_KEYS)],
+            'key' => ['required', 'string', Rule::in(DashboardListKey::KEYS)],
             'month' => ['nullable', 'date_format:Y-m'],
         ];
     }

@@ -2,6 +2,8 @@
 
 namespace App\Support;
 
+use App\Services\Dashboard\SpkDashboardReportFactory;
+
 class SpkYearlyKpiAnalytics
 {
     public function __construct(private readonly int $year) {}
@@ -11,6 +13,8 @@ class SpkYearlyKpiAnalytics
      */
     public function summarize(): array
     {
-        return (new SpkDashboardAnalytics)->summarizeYearlyKpi($this->year);
+        return app(SpkDashboardReportFactory::class)
+            ->forMonth()
+            ->summarizeYearlyKpi($this->year);
     }
 }

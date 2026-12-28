@@ -2,6 +2,7 @@
 
 namespace App\Support;
 
+use App\Services\Dashboard\SpkDashboardReportFactory;
 use Carbon\CarbonInterface;
 
 class SpkMaterialYieldAnalytics
@@ -13,6 +14,8 @@ class SpkMaterialYieldAnalytics
      */
     public function summarize(): array
     {
-        return (new SpkDashboardAnalytics($this->month))->summarizeMaterialYield();
+        return app(SpkDashboardReportFactory::class)
+            ->forMonth($this->month)
+            ->summarizeMaterialYield();
     }
 }

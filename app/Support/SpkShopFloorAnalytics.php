@@ -2,6 +2,7 @@
 
 namespace App\Support;
 
+use App\Services\Dashboard\SpkDashboardReportFactory;
 use Carbon\CarbonInterface;
 
 class SpkShopFloorAnalytics
@@ -13,6 +14,8 @@ class SpkShopFloorAnalytics
      */
     public function summarize(): array
     {
-        return (new SpkDashboardAnalytics($this->month))->summarizeShopFloor();
+        return app(SpkDashboardReportFactory::class)
+            ->forMonth($this->month)
+            ->summarizeShopFloor();
     }
 }
