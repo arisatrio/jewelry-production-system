@@ -1,0 +1,1 @@
+import{Fa as e}from"./app-Cs2GO_Fj.js";var t=e(`ui5-label`,[`for`,`wrappingType`],[`required`,`showColon`],[],[]);t.displayName=`Label`;export{t};
