@@ -2199,6 +2199,20 @@ class SpkDashboardReport
     }
 
     /**
+     * Batasi query ke SPK yang belum DONE (Barang Jadi).
+     */
+    public function constrainToNotDoneBarangJadi(\Illuminate\Contracts\Database\Query\Builder $query): void
+    {
+        $expression = $this->doneBarangJadiExpression();
+
+        if ($expression === '0') {
+            return;
+        }
+
+        $query->whereRaw('NOT ('.$expression.')');
+    }
+
+    /**
      * @return array{inProgress: string, confirmed: string, unsentDraft: string, managerApproved: string}
      */
     private function statusExpressions(): array
