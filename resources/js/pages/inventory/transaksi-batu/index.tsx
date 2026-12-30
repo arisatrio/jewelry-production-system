@@ -1,4 +1,5 @@
 import { Head, Link, router } from '@inertiajs/react';
+import excelAttachmentIcon from '@ui5/webcomponents-icons/dist/excel-attachment.js';
 import filterIcon from '@ui5/webcomponents-icons/dist/filter.js';
 import listIcon from '@ui5/webcomponents-icons/dist/list.js';
 import navBackIcon from '@ui5/webcomponents-icons/dist/nav-back.js';
@@ -17,8 +18,15 @@ import {
     DropdownMenuContent,
     DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
+import {
+    MicroStoneTransactionExportDialog,
+    type MicroStoneTransactionExportValues,
+} from '@/pages/inventory/transaksi-batu/micro-stone-transaction-export-dialog';
 import { index as microStonesIndex } from '@/routes/inventory/micro-stones';
-import { index as stoneTransactionsIndex } from '@/routes/inventory/stone-transactions';
+import {
+    index as stoneTransactionsIndex,
+    exportMethod as exportStoneTransactions,
+} from '@/routes/inventory/stone-transactions';
 import { show as pasangBatuShow } from '@/routes/pasang-batu';
 import { show as spkShow } from '@/routes/spk';
 
@@ -212,6 +220,7 @@ export default function StoneTransactionsIndex({
         filters.date_from ?? '',
     );
     const [dateToDraft, setDateToDraft] = useState(filters.date_to ?? '');
+    const [exportDialogOpen, setExportDialogOpen] = useState(false);
 
     if (syncedSearch !== filters.search) {
         setSyncedSearch(filters.search);
@@ -442,6 +451,36 @@ export default function StoneTransactionsIndex({
     const subtitle = activePeriod
         ? `Periode ${activePeriod.label} · neto ${formatPcs(total)} pcs`
         : 'Log masuk dan keluar batu mikro';
+
+    const exportInitialValues = useMemo(
+        (): MicroStoneTransactionExportValues => ({
+            search: filters.search,
+            event_type: filters.event_type ?? '',
+            date_from: filters.date_from ?? '',
+            date_to: filters.date_to ?? '',
+            sort: filters.sort,
+            direction: filters.direction,
+        }),
+        [filters],
+    );
+
+    const handleExportSubmit = (values: MicroStoneTransactionExportValues) => {
+        window.location.href = exportStoneTransactions.url({
+            query: {
+                search: values.search || undefined,
+                date_from: values.date_from || undefined,
+                date_to: values.date_to || undefined,
+                event_type: values.event_type || undefined,
+                sort:
+                    values.sort !== DEFAULT_SORT ? values.sort : undefined,
+                direction:
+                    values.direction !== DEFAULT_SORT_DIRECTION
+                        ? values.direction
+                        : undefined,
+            },
+        });
+        setExportDialogOpen(false);
+    };
 
     return (
         <>
@@ -895,6 +934,18 @@ export default function StoneTransactionsIndex({
                             <button
                                 type="button"
                                 className="spkCreateBtn spkCreateBtn--outline"
+                                aria-label="Export log transaksi batu mikro ke Excel"
+                                onClick={() => setExportDialogOpen(true)}
+                            >
+                                <Icon
+                                    name={excelAttachmentIcon}
+                                    mode="Decorative"
+                                />
+                                <span>Export Excel</span>
+                            </button>
+                            <button
+                                type="button"
+                                className="spkCreateBtn spkCreateBtn--outline"
                                 aria-label="Kembali ke stok batu mikro"
                                 onClick={() =>
                                     router.visit(microStonesIndex.url())
@@ -1150,6 +1201,15 @@ export default function StoneTransactionsIndex({
                     </div>
                 </div>
             </div>
+
+            <MicroStoneTransactionExportDialog
+                open={exportDialogOpen}
+                onOpenChange={setExportDialogOpen}
+                initialValues={exportInitialValues}
+                sortOptions={filterOptions.sort}
+                directionOptions={filterOptions.direction}
+                onSubmit={handleExportSubmit}
+            />
         </>
     );
 }

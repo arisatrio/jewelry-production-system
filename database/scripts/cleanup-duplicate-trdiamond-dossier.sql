@@ -230,3 +230,118 @@ FROM trdiamond
 WHERE is_deleted = 0
   AND diamond_type = 'Dossier'
   AND (entry_date IS NULL OR entry_date < '1000-01-01');
+
+-- =============================================================================
+-- D. Duplikat sertifikat + diamondmounting_id = 0 (belum terpasang)
+-- Per sertifikat: di antara baris D1 saja, sisakan row_id TERKECIL; sisanya soft-delete.
+-- (MIN hanya dari baris mounting 0 — bukan dari duplikat yang sudah terpasang.)
+-- D2 = subset D1 (kolom aksi = 'hapus'). Baris 'sisakan' hanya ada di D1.
+-- =============================================================================
+
+-- D1. Detail + aksi (satu query untuk cek D1 vs D2)
+SELECT
+    d.row_id,
+    d.doc_no,
+    d.certificate,
+    d.entry_date,
+    d.out_date,
+    d.diamondmounting_id,
+    d.is_used,
+    d.created_by,
+    CASE
+        WHEN d.row_id = (
+            SELECT MIN(x.row_id)
+            FROM trdiamond AS x
+            WHERE x.is_deleted = 0
+              AND x.diamond_type = 'Dossier'
+              AND x.certificate = d.certificate
+              AND COALESCE(x.diamondmounting_id, 0) = 0
+        ) THEN 'sisakan'
+        ELSE 'hapus'
+    END AS aksi
+FROM trdiamond AS d
+INNER JOIN (
+    SELECT certificate
+    FROM trdiamond
+    WHERE is_deleted = 0
+      AND diamond_type = 'Dossier'
+      AND certificate IS NOT NULL
+      AND TRIM(certificate) <> ''
+    GROUP BY certificate
+    HAVING COUNT(*) > 1
+) AS dup ON dup.certificate = d.certificate
+WHERE d.is_deleted = 0
+  AND d.diamond_type = 'Dossier'
+  AND COALESCE(d.diamondmounting_id, 0) = 0
+ORDER BY d.certificate, d.entry_date DESC, d.row_id DESC;
+
+-- D2. Preview — sama persis baris D1 dengan aksi = 'hapus'
+SELECT d.row_id, d.doc_no, d.certificate, d.out_date, d.diamondmounting_id
+FROM trdiamond AS d
+INNER JOIN (
+    SELECT certificate
+    FROM trdiamond
+    WHERE is_deleted = 0
+      AND diamond_type = 'Dossier'
+      AND certificate IS NOT NULL
+      AND TRIM(certificate) <> ''
+    GROUP BY certificate
+    HAVING COUNT(*) > 1
+) AS dup ON dup.certificate = d.certificate
+WHERE d.is_deleted = 0
+  AND d.diamond_type = 'Dossier'
+  AND COALESCE(d.diamondmounting_id, 0) = 0
+  AND d.row_id > (
+      SELECT MIN(x.row_id)
+      FROM trdiamond AS x
+      WHERE x.is_deleted = 0
+        AND x.diamond_type = 'Dossier'
+        AND x.certificate = d.certificate
+        AND COALESCE(x.diamondmounting_id, 0) = 0
+  );
+
+-- D3. Eksekusi soft delete (is_deleted = 1)
+START TRANSACTION;
+
+CREATE TEMPORARY TABLE tmp_soft_delete_dossier (
+    row_id INT PRIMARY KEY
+);
+
+INSERT INTO tmp_soft_delete_dossier (row_id)
+SELECT d.row_id
+FROM trdiamond AS d
+INNER JOIN (
+    SELECT certificate
+    FROM trdiamond
+    WHERE is_deleted = 0
+      AND diamond_type = 'Dossier'
+      AND certificate IS NOT NULL
+      AND TRIM(certificate) <> ''
+    GROUP BY certificate
+    HAVING COUNT(*) > 1
+) AS dup ON dup.certificate = d.certificate
+WHERE d.is_deleted = 0
+  AND d.diamond_type = 'Dossier'
+  AND COALESCE(d.diamondmounting_id, 0) = 0
+  AND d.row_id > (
+      SELECT MIN(x.row_id)
+      FROM trdiamond AS x
+      WHERE x.is_deleted = 0
+        AND x.diamond_type = 'Dossier'
+        AND x.certificate = d.certificate
+        AND COALESCE(x.diamondmounting_id, 0) = 0
+  );
+
+UPDATE trdiamond AS d
+INNER JOIN tmp_soft_delete_dossier AS t ON t.row_id = d.row_id
+SET
+    d.is_deleted = 1,
+    d.deleted_by = 'sistem',
+    d.deleted_date = NOW();
+
+DROP TEMPORARY TABLE tmp_soft_delete_dossier;
+
+-- Cek: SELECT ROW_COUNT(); setelah cleanup duplikat mounting-0 per cert hilang dari D1
+-- (duplikat sertifikat bisa masih ada jika yang lain sudah terpasang — lihat bagian A)
+-- COMMIT;
+-- ROLLBACK;

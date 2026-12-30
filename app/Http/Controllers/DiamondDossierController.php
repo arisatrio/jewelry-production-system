@@ -8,6 +8,7 @@ use App\Http\Requests\StoreDiamondDossierRequest;
 use App\Http\Requests\UpdateDiamondDossierRequest;
 use App\Support\DiamondDossierImporter;
 use App\Support\DiamondDossierImportTemplateExport;
+use App\Support\DiamondDossierIndexExport;
 use App\Support\DiamondDossierInventory;
 use App\Support\DiamondDossierStockReportWorkbookExport;
 use App\Support\SpkStoneAllocationService;
@@ -17,6 +18,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Validator;
+use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 use Inertia\Inertia;
 use Inertia\Response;
@@ -29,93 +31,46 @@ class DiamondDossierController extends Controller
         Request $request,
         DiamondDossierInventory $inventory,
     ): Response {
-        $filters = Validator::make($request->only([
-            'search',
-            'status',
-            'per_page',
-            'diamond_type',
-            'shape_id',
-            'supplier',
-            'sort',
-            'direction',
-            'duplicate_certificate',
-        ]), [
-            'search' => ['nullable', 'string', 'max:100'],
-            'status' => ['nullable', Rule::in([
-                DiamondDossierInventory::STATUS_AVAILABLE,
-                DiamondDossierInventory::STATUS_RESERVED,
-                DiamondDossierInventory::STATUS_USED,
-            ])],
-            'per_page' => ['nullable', 'integer'],
-            'diamond_type' => ['nullable', Rule::in(DiamondDossierInventory::diamondTypes())],
-            'shape_id' => ['nullable', 'integer'],
-            'supplier' => ['nullable', 'string', 'max:100'],
-            'sort' => ['nullable', Rule::in(DiamondDossierInventory::indexSorts())],
-            'direction' => ['nullable', Rule::in(['asc', 'desc'])],
-            'duplicate_certificate' => ['nullable', 'boolean'],
-        ])->validate();
-
-        $search = trim((string) ($filters['search'] ?? ''));
-        $status = filled($filters['status'] ?? null)
-            ? (string) $filters['status']
-            : null;
-        $diamondType = filled($filters['diamond_type'] ?? null)
-            ? (string) $filters['diamond_type']
-            : null;
-        $shapeId = filled($filters['shape_id'] ?? null)
-            ? (int) $filters['shape_id']
-            : null;
-        $supplier = filled($filters['supplier'] ?? null)
-            ? trim((string) $filters['supplier'])
-            : null;
-        $perPage = (int) ($filters['per_page'] ?? 50);
-        $perPage = in_array($perPage, [10, 25, 50, 100], true) ? $perPage : 50;
-        $sort = DiamondDossierInventory::resolveIndexSort(
-            (string) ($filters['sort'] ?? 'entry_date'),
-        );
-        $direction = DiamondDossierInventory::resolveIndexDirection(
-            (string) ($filters['direction'] ?? 'desc'),
-        );
-        $duplicateCertificateOnly = $request->boolean('duplicate_certificate');
+        $filters = $this->validatedIndexFilters($request, includePerPage: true);
 
         return Inertia::render('inventory/batu-dossier/index', [
             'diamonds' => $inventory->paginate(
-                $search,
-                $status,
-                $perPage,
-                $diamondType,
-                $shapeId,
-                $supplier,
-                $sort,
-                $direction,
-                $duplicateCertificateOnly,
+                $filters['search'],
+                $filters['status'],
+                $filters['per_page'],
+                $filters['diamond_type'],
+                $filters['shape_id'],
+                $filters['supplier'],
+                $filters['sort'],
+                $filters['direction'],
+                $filters['duplicate_certificate'],
             ),
             'summary' => $inventory->summary(
-                $search,
-                $status,
-                $diamondType,
-                $shapeId,
-                $supplier,
-                $duplicateCertificateOnly,
+                $filters['search'],
+                $filters['status'],
+                $filters['diamond_type'],
+                $filters['shape_id'],
+                $filters['supplier'],
+                $filters['duplicate_certificate'],
             ),
             'statusSummaries' => $inventory->statusSummaries(
-                $search,
-                $diamondType,
-                $shapeId,
-                $supplier,
-                $duplicateCertificateOnly,
+                $filters['search'],
+                $filters['diamond_type'],
+                $filters['shape_id'],
+                $filters['supplier'],
+                $filters['duplicate_certificate'],
             ),
             'duplicateCertificateAlert' => $inventory->duplicateCertificateAlert(),
             'filters' => [
-                'search' => $search,
-                'status' => $status,
-                'per_page' => $perPage,
-                'diamond_type' => $diamondType,
-                'shape_id' => $shapeId,
-                'supplier' => $supplier,
-                'sort' => $sort,
-                'direction' => $direction,
-                'duplicate_certificate' => $duplicateCertificateOnly,
+                'search' => $filters['search'],
+                'status' => $filters['status'],
+                'per_page' => $filters['per_page'],
+                'diamond_type' => $filters['diamond_type'],
+                'shape_id' => $filters['shape_id'],
+                'supplier' => $filters['supplier'],
+                'sort' => $filters['sort'],
+                'direction' => $filters['direction'],
+                'duplicate_certificate' => $filters['duplicate_certificate'],
             ],
             'filterOptions' => [
                 'sort' => DiamondDossierInventory::indexSortOptions(),
@@ -216,6 +171,52 @@ class DiamondDossierController extends Controller
                 $diamondType,
             ),
         ]);
+    }
+
+    public function indexExport(
+        Request $request,
+        DiamondDossierInventory $inventory,
+    ): BinaryFileResponse {
+        $filters = $this->validatedExportFilters($request);
+
+        $fileNameParts = array_filter([
+            'stok-batu-dossier',
+            $filters['status'] !== null
+                ? Str::slug($filters['status'])
+                : null,
+            $filters['diamond_type'] !== null
+                ? Str::slug($filters['diamond_type'])
+                : null,
+            $filters['duplicate_certificate'] ? 'duplikat-sertifikat' : null,
+            $filters['search'] !== ''
+                ? Str::slug(Str::limit($filters['search'], 40, ''))
+                : null,
+            $filters['entry_date_from'] !== null && $filters['entry_date_to'] !== null
+                ? "masuk-{$filters['entry_date_from']}_{$filters['entry_date_to']}"
+                : ($filters['entry_date_from'] ?? $filters['entry_date_to']),
+            $filters['out_date_from'] !== null && $filters['out_date_to'] !== null
+                ? "keluar-{$filters['out_date_from']}_{$filters['out_date_to']}"
+                : ($filters['out_date_from'] ?? $filters['out_date_to']),
+        ]);
+
+        return Excel::download(
+            new DiamondDossierIndexExport(
+                $inventory,
+                $filters['search'],
+                $filters['status'],
+                $filters['diamond_type'],
+                $filters['shape_id'],
+                $filters['supplier'],
+                $filters['sort'],
+                $filters['direction'],
+                $filters['duplicate_certificate'],
+                $filters['entry_date_from'],
+                $filters['entry_date_to'],
+                $filters['out_date_from'],
+                $filters['out_date_to'],
+            ),
+            implode('-', $fileNameParts).'.xlsx',
+        );
     }
 
     public function stockReportExport(
@@ -442,6 +443,120 @@ class DiamondDossierController extends Controller
         ]);
 
         return to_route('inventory.diamond-dossiers.index');
+    }
+
+    /**
+     * @return array{
+     *     search: string,
+     *     status: string|null,
+     *     per_page: int,
+     *     diamond_type: string|null,
+     *     shape_id: int|null,
+     *     supplier: string|null,
+     *     sort: string,
+     *     direction: string,
+     *     duplicate_certificate: bool,
+     *     entry_date_from: string|null,
+     *     entry_date_to: string|null,
+     *     out_date_from: string|null,
+     *     out_date_to: string|null
+     * }
+     */
+    private function validatedExportFilters(Request $request): array
+    {
+        $filters = $this->validatedIndexFilters($request, includePerPage: false);
+
+        $dateFilters = Validator::make($request->only([
+            'entry_date_from',
+            'entry_date_to',
+            'out_date_from',
+            'out_date_to',
+        ]), [
+            'entry_date_from' => ['nullable', 'date_format:Y-m-d'],
+            'entry_date_to' => ['nullable', 'date_format:Y-m-d', 'after_or_equal:entry_date_from'],
+            'out_date_from' => ['nullable', 'date_format:Y-m-d'],
+            'out_date_to' => ['nullable', 'date_format:Y-m-d', 'after_or_equal:out_date_from'],
+        ])->validate();
+
+        return [
+            ...$filters,
+            'entry_date_from' => filled($dateFilters['entry_date_from'] ?? null)
+                ? (string) $dateFilters['entry_date_from']
+                : null,
+            'entry_date_to' => filled($dateFilters['entry_date_to'] ?? null)
+                ? (string) $dateFilters['entry_date_to']
+                : null,
+            'out_date_from' => filled($dateFilters['out_date_from'] ?? null)
+                ? (string) $dateFilters['out_date_from']
+                : null,
+            'out_date_to' => filled($dateFilters['out_date_to'] ?? null)
+                ? (string) $dateFilters['out_date_to']
+                : null,
+        ];
+    }
+
+    /**
+     * @return array{
+     *     search: string,
+     *     status: string|null,
+     *     per_page: int,
+     *     diamond_type: string|null,
+     *     shape_id: int|null,
+     *     supplier: string|null,
+     *     sort: string,
+     *     direction: string,
+     *     duplicate_certificate: bool
+     * }
+     */
+    private function validatedIndexFilters(Request $request, bool $includePerPage): array
+    {
+        $rules = [
+            'search' => ['nullable', 'string', 'max:100'],
+            'status' => ['nullable', Rule::in([
+                DiamondDossierInventory::STATUS_AVAILABLE,
+                DiamondDossierInventory::STATUS_RESERVED,
+                DiamondDossierInventory::STATUS_USED,
+            ])],
+            'diamond_type' => ['nullable', Rule::in(DiamondDossierInventory::diamondTypes())],
+            'shape_id' => ['nullable', 'integer'],
+            'supplier' => ['nullable', 'string', 'max:100'],
+            'sort' => ['nullable', Rule::in(DiamondDossierInventory::indexSorts())],
+            'direction' => ['nullable', Rule::in(['asc', 'desc'])],
+            'duplicate_certificate' => ['nullable', 'boolean'],
+        ];
+
+        if ($includePerPage) {
+            $rules['per_page'] = ['nullable', 'integer'];
+        }
+
+        $validated = Validator::make($request->only(array_keys($rules)), $rules)->validate();
+
+        $perPage = (int) ($validated['per_page'] ?? 50);
+        $perPage = in_array($perPage, [10, 25, 50, 100], true) ? $perPage : 50;
+
+        return [
+            'search' => trim((string) ($validated['search'] ?? '')),
+            'status' => filled($validated['status'] ?? null)
+                ? (string) $validated['status']
+                : null,
+            'per_page' => $perPage,
+            'diamond_type' => filled($validated['diamond_type'] ?? null)
+                ? (string) $validated['diamond_type']
+                : null,
+            'shape_id' => filled($validated['shape_id'] ?? null)
+                ? (int) $validated['shape_id']
+                : null,
+            'supplier' => filled($validated['supplier'] ?? null)
+                ? trim((string) $validated['supplier'])
+                : null,
+            'sort' => DiamondDossierInventory::resolveIndexSort(
+                (string) ($validated['sort'] ?? 'entry_date'),
+            ),
+            'direction' => DiamondDossierInventory::resolveIndexDirection(
+                (string) ($validated['direction'] ?? 'desc'),
+            ),
+            'duplicate_certificate' => $request->boolean('duplicate_certificate'),
+        ];
     }
 
     private function actorName(Request $request): string

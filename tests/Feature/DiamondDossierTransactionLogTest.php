@@ -191,17 +191,56 @@ test('diamond dossier transaction log export downloads filtered rows', function 
     Excel::assertDownloaded(
         $expectedFileName,
         function (DiamondDossierTransactionLogExport $export): bool {
+            $dates = array_map(
+                fn (array $row): ?string => is_string($row[0] ?? null) ? $row[0] : null,
+                $export->array(),
+            );
+
             expect($export->headings())->toContain('Tanggal', 'Jenis', 'Kode')
-                ->and($export->array())->toHaveCount(2);
+                ->and($export->array())->toHaveCount(2)
+                ->and($dates)->each->toMatch('/^\d{4}-\d{2}-\d{2}$/')
+                ->and($dates)->toContain('2026-09-01', '2026-09-05');
 
             return true;
         },
     );
 });
 
-test('diamond dossier transaction log export rejects invalid date range', function () {
+test('diamond dossier transaction log export filters by entry date range', function () {
+    $certificate = 'LOG-'.Str::upper(Str::random(8));
+
+    createDossierDiamondForTransactionLogTest([
+        'certificate' => $certificate,
+        'entry_date' => '2026-08-01',
+    ]);
+    createDossierDiamondForTransactionLogTest([
+        'certificate' => $certificate,
+        'entry_date' => '2026-09-15',
+    ]);
+
+    Excel::fake();
+
     $this->get(route('inventory.diamond-dossier-transactions.export', [
-        'date_from' => '2026-10-10',
-        'date_to' => '2026-10-01',
-    ]))->assertSessionHasErrors('date_to');
+        'search' => $certificate,
+        'entry_date_from' => '2026-09-01',
+        'entry_date_to' => '2026-09-30',
+    ]))->assertOk();
+
+    Excel::assertDownloaded(
+        'log-transaksi-batu-dossier-'
+            .Str::slug(Str::limit($certificate, 40, ''))
+            .'-masuk-2026-09-01_2026-09-30.xlsx',
+        function (DiamondDossierTransactionLogExport $export): bool {
+            expect($export->array())->toHaveCount(1);
+
+            return true;
+        },
+    );
+});
+
+test('diamond dossier transaction log export rejects invalid entry date range', function () {
+    $this->get(route('inventory.diamond-dossier-transactions.export', [
+        'entry_date_from' => '2026-10-10',
+        'entry_date_to' => '2026-10-01',
+    ]))->assertSessionHasErrors('entry_date_to');
 });

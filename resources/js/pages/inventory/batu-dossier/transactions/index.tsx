@@ -13,8 +13,12 @@ import {
     DropdownMenuContent,
     DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
+import {
+    DiamondDossierTransactionExportDialog,
+    type DiamondDossierTransactionExportValues,
+} from '@/pages/inventory/batu-dossier/diamond-dossier-transaction-export-dialog';
 import { index as diamondDossiersIndex, show as diamondDossierShow } from '@/routes/inventory/diamond-dossiers';
-import { index as diamondDossierTransactionsIndex, exportMethod as exportDiamondDossierTransactions } from '@/routes/inventory/diamond-dossier-transactions';
+import { exportMethod as exportDiamondDossierTransactions } from '@/routes/inventory/diamond-dossier-transactions';
 import { show as pasangBatuShow } from '@/routes/pasang-batu';
 import { show as spkShow } from '@/routes/spk';
 
@@ -161,6 +165,7 @@ export default function DiamondDossierTransactionsIndex({
         filters.date_from ?? '',
     );
     const [dateToDraft, setDateToDraft] = useState(filters.date_to ?? '');
+    const [exportDialogOpen, setExportDialogOpen] = useState(false);
 
     if (syncedSearch !== filters.search) {
         setSyncedSearch(filters.search);
@@ -308,17 +313,32 @@ export default function DiamondDossierTransactionsIndex({
         });
     };
 
-    const buildExportQuery = () => ({
-        search: filters.search || undefined,
-        date_from: filters.date_from || undefined,
-        date_to: filters.date_to || undefined,
-        event_type: filters.event_type || undefined,
-    });
+    const exportInitialValues = useMemo(
+        (): DiamondDossierTransactionExportValues => ({
+            search: filters.search,
+            event_type: filters.event_type ?? '',
+            entry_date_from: '',
+            entry_date_to: '',
+            out_date_from: '',
+            out_date_to: '',
+        }),
+        [filters.event_type, filters.search],
+    );
 
-    const downloadExcel = () => {
+    const handleExportSubmit = (
+        values: DiamondDossierTransactionExportValues,
+    ) => {
         window.location.href = exportDiamondDossierTransactions.url({
-            query: buildExportQuery(),
+            query: {
+                search: values.search || undefined,
+                event_type: values.event_type || undefined,
+                entry_date_from: values.entry_date_from || undefined,
+                entry_date_to: values.entry_date_to || undefined,
+                out_date_from: values.out_date_from || undefined,
+                out_date_to: values.out_date_to || undefined,
+            },
         });
+        setExportDialogOpen(false);
     };
 
     return (
@@ -625,7 +645,7 @@ export default function DiamondDossierTransactionsIndex({
                                 type="button"
                                 className="spkCreateBtn spkCreateBtn--outline"
                                 aria-label="Export log transaksi ke Excel"
-                                onClick={downloadExcel}
+                                onClick={() => setExportDialogOpen(true)}
                             >
                                 <Icon
                                     name={excelAttachmentIcon}
@@ -863,6 +883,13 @@ export default function DiamondDossierTransactionsIndex({
                     </div>
                 </div>
             </div>
+
+            <DiamondDossierTransactionExportDialog
+                open={exportDialogOpen}
+                onOpenChange={setExportDialogOpen}
+                initialValues={exportInitialValues}
+                onSubmit={handleExportSubmit}
+            />
         </>
     );
 }

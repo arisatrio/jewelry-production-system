@@ -53,15 +53,26 @@ class DiamondDossierTransactionLog
      */
     public function exportRows(
         string $search,
-        ?string $dateFrom,
-        ?string $dateTo,
+        ?string $entryDateFrom,
+        ?string $entryDateTo,
+        ?string $outDateFrom,
+        ?string $outDateTo,
         ?string $eventType,
     ): array {
         if (! $this->tableAvailable()) {
             return [];
         }
 
-        $query = $this->filteredEventsQuery($search, $dateFrom, $dateTo, $eventType);
+        $query = $this->filteredEventsQuery(
+            $search,
+            null,
+            null,
+            $eventType,
+            $entryDateFrom,
+            $entryDateTo,
+            $outDateFrom,
+            $outDateTo,
+        );
 
         return $query
             ->orderByDesc('events.event_date')
@@ -78,28 +89,52 @@ class DiamondDossierTransactionLog
         ?string $dateFrom,
         ?string $dateTo,
         ?string $eventType,
+        ?string $entryDateFrom = null,
+        ?string $entryDateTo = null,
+        ?string $outDateFrom = null,
+        ?string $outDateTo = null,
     ): Builder {
-        $eventsQuery = $this->buildEventsQuery($search, $eventType);
+        $eventsQuery = $this->buildEventsQuery(
+            $search,
+            $eventType,
+            $entryDateFrom,
+            $entryDateTo,
+            $outDateFrom,
+            $outDateTo,
+        );
 
         $query = DB::connection('third')
             ->query()
             ->fromSub($eventsQuery, 'events');
 
-        if ($dateFrom !== null) {
-            $query->whereDate('events.event_date', '>=', $dateFrom);
-        }
+        $hasExportDateFilters = $entryDateFrom !== null
+            || $entryDateTo !== null
+            || $outDateFrom !== null
+            || $outDateTo !== null;
 
-        if ($dateTo !== null) {
-            $query->whereDate('events.event_date', '<=', $dateTo);
+        if (! $hasExportDateFilters) {
+            if ($dateFrom !== null) {
+                $query->whereDate('events.event_date', '>=', $dateFrom);
+            }
+
+            if ($dateTo !== null) {
+                $query->whereDate('events.event_date', '<=', $dateTo);
+            }
         }
 
         return $query;
     }
 
-    private function buildEventsQuery(string $search, ?string $eventType): Builder
-    {
-        $entryQuery = $this->entryEventsQuery($search);
-        $outQuery = $this->outEventsQuery($search);
+    private function buildEventsQuery(
+        string $search,
+        ?string $eventType,
+        ?string $entryDateFrom = null,
+        ?string $entryDateTo = null,
+        ?string $outDateFrom = null,
+        ?string $outDateTo = null,
+    ): Builder {
+        $entryQuery = $this->entryEventsQuery($search, $entryDateFrom, $entryDateTo);
+        $outQuery = $this->outEventsQuery($search, $outDateFrom, $outDateTo);
 
         return match ($eventType) {
             self::EVENT_ENTRY => $entryQuery,
@@ -108,13 +143,26 @@ class DiamondDossierTransactionLog
         };
     }
 
-    private function entryEventsQuery(string $search): Builder
-    {
+    private function entryEventsQuery(
+        string $search,
+        ?string $entryDateFrom = null,
+        ?string $entryDateTo = null,
+    ): Builder {
         return $this->diamondBaseQuery($search)
             ->where(function (Builder $query): void {
                 $query->whereNotNull('diamond.entry_date')
                     ->orWhereNotNull('diamond.created_date');
             })
+            ->when($entryDateFrom !== null, fn (Builder $query): Builder => $query
+                ->whereRaw(
+                    'COALESCE(diamond.entry_date, DATE(diamond.created_date)) >= ?',
+                    [$entryDateFrom],
+                ))
+            ->when($entryDateTo !== null, fn (Builder $query): Builder => $query
+                ->whereRaw(
+                    'COALESCE(diamond.entry_date, DATE(diamond.created_date)) <= ?',
+                    [$entryDateTo],
+                ))
             ->select([
                 DB::raw("'".self::EVENT_ENTRY."' as event_type"),
                 'diamond.row_id as diamond_id',
@@ -135,10 +183,17 @@ class DiamondDossierTransactionLog
             ]);
     }
 
-    private function outEventsQuery(string $search): Builder
-    {
+    private function outEventsQuery(
+        string $search,
+        ?string $outDateFrom = null,
+        ?string $outDateTo = null,
+    ): Builder {
         return $this->diamondBaseQuery($search)
             ->whereNotNull('diamond.out_date')
+            ->when($outDateFrom !== null, fn (Builder $query): Builder => $query
+                ->whereDate('diamond.out_date', '>=', $outDateFrom))
+            ->when($outDateTo !== null, fn (Builder $query): Builder => $query
+                ->whereDate('diamond.out_date', '<=', $outDateTo))
             ->select([
                 DB::raw("'".self::EVENT_OUT."' as event_type"),
                 'diamond.row_id as diamond_id',

@@ -1,9 +1,11 @@
 <?php
 
 use App\Support\StoneLedger;
+use App\Support\StoneTransactionLogExport;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
+use Maatwebsite\Excel\Facades\Excel;
 
 beforeEach(function () {
     foreach (['msperiod', 'msstone', 'mstranstype', 'trstone'] as $table) {
@@ -271,4 +273,46 @@ test('stone transaction store validates stone pcs and note length', function () 
             'crt',
             'notes',
         ]);
+});
+
+test('stone transaction export downloads filtered rows', function () {
+    $stoneId = createStoneForTransactionTest();
+    createStoneTransactionForTest($stoneId, [
+        'transtype_id' => StoneLedger::ADDITION_TRANSACTION_TYPE_ID,
+        'pcs' => 3,
+    ]);
+
+    $stoneName = DB::connection('third')
+        ->table('msstone')
+        ->where('row_id', $stoneId)
+        ->value('name');
+
+    Excel::fake();
+
+    $this->get(route('inventory.stone-transactions.export', [
+        'search' => $stoneName,
+        'event_type' => StoneLedger::TRANSACTION_EVENT_ENTRY,
+    ]))->assertOk();
+
+    $expectedFileName = 'log-transaksi-batu-mikro-penambahan-'
+        .Str::slug(Str::limit((string) $stoneName, 40, ''))
+        .'.xlsx';
+
+    Excel::assertDownloaded(
+        $expectedFileName,
+        function (StoneTransactionLogExport $export): bool {
+            expect($export->headings())->toContain('Tanggal', 'Jenis', 'Batu')
+                ->and($export->array())->toHaveCount(1)
+                ->and($export->array()[0][0])->toBe('2026-09-09');
+
+            return true;
+        },
+    );
+});
+
+test('stone transaction export rejects invalid date range', function () {
+    $this->get(route('inventory.stone-transactions.export', [
+        'date_from' => '2026-10-10',
+        'date_to' => '2026-10-01',
+    ]))->assertSessionHasErrors('date_to');
 });

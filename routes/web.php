@@ -533,6 +533,8 @@ Route::middleware(['auth'])->group(function () {
             ->name('diamond-dossiers.stock-report-diamonds');
         Route::post('batu-dossier', [DiamondDossierController::class, 'store'])
             ->name('diamond-dossiers.store');
+        Route::get('batu-dossier/export', [DiamondDossierController::class, 'indexExport'])
+            ->name('diamond-dossiers.export');
         Route::get('batu-dossier/import/template', [DiamondDossierController::class, 'importTemplate'])
             ->name('diamond-dossiers.import-template');
         Route::post('batu-dossier/import', [DiamondDossierController::class, 'import'])
@@ -570,6 +572,8 @@ Route::middleware(['auth'])->group(function () {
 
         Route::get('transaksi-batu', [StoneTransactionController::class, 'index'])
             ->name('stone-transactions.index');
+        Route::get('transaksi-batu/export', [StoneTransactionController::class, 'export'])
+            ->name('stone-transactions.export');
         Route::post('transaksi-batu', [StoneTransactionController::class, 'store'])
             ->name('stone-transactions.store');
 

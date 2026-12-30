@@ -1,6 +1,7 @@
 <?php
 
 use App\Support\DiamondDossierImportTemplateExport;
+use App\Support\DiamondDossierIndexExport;
 use App\Support\DiamondDossierInventory;
 use App\Support\SpkStoneAllocationService;
 use Illuminate\Http\UploadedFile;
@@ -623,6 +624,68 @@ test('diamond dossier bulk destroy requires ids', function () {
     $this->from(route('inventory.diamond-dossiers.index'))
         ->post(route('inventory.diamond-dossiers.bulk-destroy'), [])
         ->assertSessionHasErrors('ids');
+});
+
+test('diamond dossier index export filters by entry date range', function () {
+    $certificate = 'EXP-DATE-'.Str::upper(Str::random(6));
+
+    createDossierDiamondForTest([
+        'certificate' => $certificate,
+        'entry_date' => '2026-08-01',
+    ]);
+    createDossierDiamondForTest([
+        'certificate' => $certificate,
+        'entry_date' => '2026-09-15',
+    ]);
+
+    Excel::fake();
+
+    $this->get(route('inventory.diamond-dossiers.export', [
+        'search' => $certificate,
+        'entry_date_from' => '2026-09-01',
+        'entry_date_to' => '2026-09-30',
+    ]))->assertOk();
+
+    Excel::assertDownloaded(
+        'stok-batu-dossier-'.Str::slug(Str::limit($certificate, 40, '')).'-masuk-2026-09-01_2026-09-30.xlsx',
+        fn (DiamondDossierIndexExport $export): bool => true,
+    );
+});
+
+test('diamond dossier index export rejects invalid entry date range', function () {
+    $this->get(route('inventory.diamond-dossiers.export', [
+        'entry_date_from' => '2026-10-10',
+        'entry_date_to' => '2026-10-01',
+    ]))->assertSessionHasErrors('entry_date_to');
+});
+
+test('diamond dossier index export downloads filtered rows', function () {
+    $certificate = 'EXP-'.Str::upper(Str::random(8));
+
+    createDossierDiamondForTest([
+        'certificate' => $certificate,
+        'entry_date' => '2026-09-01',
+    ]);
+
+    Excel::fake();
+
+    $this->get(route('inventory.diamond-dossiers.export', [
+        'search' => $certificate,
+        'status' => 'available',
+    ]))->assertOk();
+
+    $expectedFileName = 'stok-batu-dossier-available-'
+        .Str::slug(Str::limit($certificate, 40, ''))
+        .'.xlsx';
+
+    Excel::assertDownloaded(
+        $expectedFileName,
+        function (DiamondDossierIndexExport $export): bool {
+            expect($export->headings())->toContain('ID', 'Tipe', 'Bentuk');
+
+            return true;
+        },
+    );
 });
 
 /**

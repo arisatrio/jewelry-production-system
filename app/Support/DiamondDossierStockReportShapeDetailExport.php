@@ -74,25 +74,7 @@ class DiamondDossierStockReportShapeDetailExport implements FromArray, ShouldAut
     public function array(): array
     {
         return array_map(
-            fn (array $row): array => [
-                $row['code'],
-                $row['diamondType'],
-                $row['shape'],
-                $row['color'],
-                $row['crt'],
-                $row['certificate'],
-                $row['supplier'],
-                $row['entryDate'],
-                $row['outDate'],
-                DiamondDossierInventory::inventoryStatusLabel(
-                    (string) $row['status'],
-                    $row['reservedSpkNo'],
-                ),
-                $row['mountingDocumentNo'],
-                $row['spkNo'],
-                $row['createdBy'],
-                $row['modifiedBy'],
-            ],
+            fn (array $row): array => DiamondDossierInventory::indexExportCells($row),
             $this->rows,
         );
     }

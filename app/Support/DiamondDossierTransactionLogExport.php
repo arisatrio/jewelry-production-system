@@ -59,7 +59,7 @@ class DiamondDossierTransactionLogExport implements FromArray, ShouldAutoSize, W
     {
         return array_map(
             fn (array $row): array => [
-                $row['eventDate'],
+                ExportSpreadsheetDate::formatDateOnly($row['eventDate']),
                 $row['eventLabel'],
                 $row['code'],
                 $row['shape'],

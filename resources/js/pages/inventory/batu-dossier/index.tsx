@@ -23,11 +23,16 @@ import {
 import {
     DiamondDossierCreateDialog,
 } from '@/pages/inventory/batu-dossier/diamond-dossier-form-dialog';
+import {
+    DiamondDossierExportDialog,
+    type DiamondDossierExportValues,
+} from '@/pages/inventory/batu-dossier/diamond-dossier-export-dialog';
 import { DiamondDossierImportDialog } from '@/pages/inventory/batu-dossier/diamond-dossier-import-dialog';
 import type { DossierFormValues, DossierShapeOption } from '@/pages/inventory/batu-dossier/dossier-form-fields';
 import {
     index,
     bulkDestroy,
+    exportMethod as exportDiamondDossiers,
     show as diamondDossierShow,
     stockReport as diamondDossierStockReport,
 } from '@/routes/inventory/diamond-dossiers';
@@ -354,6 +359,7 @@ export default function DiamondDossierIndex({
     const [supplierDraft, setSupplierDraft] = useState(filters.supplier ?? '');
     const [createDialogOpen, setCreateDialogOpen] = useState(false);
     const [importDialogOpen, setImportDialogOpen] = useState(false);
+    const [exportDialogOpen, setExportDialogOpen] = useState(false);
 
     useEffect(() => {
         const params = new URLSearchParams(window.location.search);
@@ -684,6 +690,53 @@ export default function DiamondDossierIndex({
                 },
             },
         );
+    };
+
+    const exportInitialValues = useMemo(
+        (): DiamondDossierExportValues => ({
+            search: filters.search,
+            status: filters.status ?? '',
+            diamond_type: filters.diamond_type ?? '',
+            shape_id:
+                filters.shape_id !== null ? String(filters.shape_id) : '',
+            supplier: filters.supplier ?? '',
+            duplicate_certificate: filters.duplicate_certificate,
+            entry_date_from: '',
+            entry_date_to: '',
+            out_date_from: '',
+            out_date_to: '',
+            sort: filters.sort,
+            direction: filters.direction,
+        }),
+        [filters],
+    );
+
+    const handleExportSubmit = (values: DiamondDossierExportValues) => {
+        window.location.href = exportDiamondDossiers.url({
+            query: {
+                search: values.search || undefined,
+                status: values.status || undefined,
+                diamond_type: values.diamond_type || undefined,
+                shape_id: values.shape_id
+                    ? Number(values.shape_id)
+                    : undefined,
+                supplier: values.supplier || undefined,
+                entry_date_from: values.entry_date_from || undefined,
+                entry_date_to: values.entry_date_to || undefined,
+                out_date_from: values.out_date_from || undefined,
+                out_date_to: values.out_date_to || undefined,
+                sort:
+                    values.sort !== DEFAULT_SORT ? values.sort : undefined,
+                direction:
+                    values.direction !== DEFAULT_SORT_DIRECTION
+                        ? values.direction
+                        : undefined,
+                duplicate_certificate: values.duplicate_certificate
+                    ? '1'
+                    : undefined,
+            },
+        });
+        setExportDialogOpen(false);
     };
 
     return (
@@ -1237,6 +1290,18 @@ export default function DiamondDossierIndex({
                                     mode="Decorative"
                                 />
                                 <span>Laporan Stok</span>
+                            </button>
+                            <button
+                                type="button"
+                                className="spkCreateBtn spkCreateBtn--outline"
+                                aria-label="Export stok batu dossier ke Excel"
+                                onClick={() => setExportDialogOpen(true)}
+                            >
+                                <Icon
+                                    name={excelAttachmentIcon}
+                                    mode="Decorative"
+                                />
+                                <span>Export Excel</span>
                             </button>
                             <button
                                 type="button"
@@ -1812,6 +1877,17 @@ export default function DiamondDossierIndex({
             <DiamondDossierImportDialog
                 open={importDialogOpen}
                 onOpenChange={setImportDialogOpen}
+            />
+            <DiamondDossierExportDialog
+                open={exportDialogOpen}
+                onOpenChange={setExportDialogOpen}
+                initialValues={exportInitialValues}
+                shapeOptions={shapeOptions}
+                diamondTypeOptions={diamondTypeOptions}
+                supplierOptions={supplierOptions}
+                sortOptions={filterOptions.sort}
+                directionOptions={filterOptions.direction}
+                onSubmit={handleExportSubmit}
             />
         </>
     );

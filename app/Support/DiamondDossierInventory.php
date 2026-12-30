@@ -1222,6 +1222,10 @@ class DiamondDossierInventory
         ?int $shapeId = null,
         ?string $supplier = null,
         bool $duplicateCertificateOnly = false,
+        ?string $entryDateFrom = null,
+        ?string $entryDateTo = null,
+        ?string $outDateFrom = null,
+        ?string $outDateTo = null,
     ): Builder {
         $query = DB::connection('third')
             ->table('trdiamond as diamond')
@@ -1267,6 +1271,14 @@ class DiamondDossierInventory
             ->when($duplicateCertificateOnly, function (Builder $builder): void {
                 $this->applyDuplicateCertificateScope($builder);
             })
+            ->when($entryDateFrom !== null, fn (Builder $builder): Builder => $builder
+                ->whereDate('diamond.entry_date', '>=', $entryDateFrom))
+            ->when($entryDateTo !== null, fn (Builder $builder): Builder => $builder
+                ->whereDate('diamond.entry_date', '<=', $entryDateTo))
+            ->when($outDateFrom !== null, fn (Builder $builder): Builder => $builder
+                ->whereDate('diamond.out_date', '>=', $outDateFrom))
+            ->when($outDateTo !== null, fn (Builder $builder): Builder => $builder
+                ->whereDate('diamond.out_date', '<=', $outDateTo))
             ->when($search !== '', function (Builder $builder) use ($search): void {
                 $like = '%'.$search.'%';
 
@@ -1408,6 +1420,88 @@ class DiamondDossierInventory
             ->get()
             ->map(fn (object $diamond): array => $this->toRow($diamond))
             ->all();
+    }
+
+    public function indexExportQuery(
+        string $search,
+        ?string $status,
+        ?string $diamondType = null,
+        ?int $shapeId = null,
+        ?string $supplier = null,
+        string $sort = 'entry_date',
+        string $direction = 'desc',
+        bool $duplicateCertificateOnly = false,
+        ?string $entryDateFrom = null,
+        ?string $entryDateTo = null,
+        ?string $outDateFrom = null,
+        ?string $outDateTo = null,
+    ): Builder {
+        $query = $this->filteredQuery(
+            $search,
+            $status,
+            $diamondType,
+            $shapeId,
+            $supplier,
+            $duplicateCertificateOnly,
+            $entryDateFrom,
+            $entryDateTo,
+            $outDateFrom,
+            $outDateTo,
+        );
+        $this->applyIndexSort($query, $sort, $direction);
+
+        return $query;
+    }
+
+    /**
+     * @return list<int|string|null>
+     */
+    public function mapIndexExportRow(object $diamond): array
+    {
+        return self::indexExportCells($this->toRow($diamond));
+    }
+
+    /**
+     * @param  array{
+     *     code: string|null,
+     *     diamondType: string|null,
+     *     shape: string|null,
+     *     color: string|null,
+     *     crt: string|null,
+     *     certificate: string|null,
+     *     supplier: string|null,
+     *     entryDate: string|null,
+     *     outDate: string|null,
+     *     status: string,
+     *     reservedSpkNo: string|null,
+     *     spkNo: string|null,
+     *     mountingDocumentNo: string|null,
+     *     createdBy: string|null,
+     *     modifiedBy: string|null
+     * }  $row
+     * @return list<int|string|null>
+     */
+    public static function indexExportCells(array $row): array
+    {
+        return [
+            $row['code'],
+            $row['diamondType'],
+            $row['shape'],
+            $row['color'],
+            $row['crt'],
+            $row['certificate'],
+            $row['supplier'],
+            ExportSpreadsheetDate::formatDateOnly($row['entryDate']),
+            ExportSpreadsheetDate::formatDateOnly($row['outDate']),
+            self::inventoryStatusLabel(
+                (string) $row['status'],
+                $row['reservedSpkNo'],
+            ),
+            $row['mountingDocumentNo'],
+            $row['spkNo'],
+            $row['createdBy'],
+            $row['modifiedBy'],
+        ];
     }
 
     public static function inventoryStatusLabel(string $status, ?string $reservedSpkNo): string

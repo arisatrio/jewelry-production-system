@@ -375,51 +375,29 @@ class StoneLedger
         return $query
             ->paginate($perPage)
             ->withQueryString()
-            ->through(function (object $transaction): array {
-                $direction = strtoupper(trim((string) $transaction->in_out));
-                $pcs = (float) ($transaction->pcs ?? 0);
-                $transactionTypeId = (int) $transaction->transtype_id;
-                $refRowId = (int) $transaction->ref_row_id;
+            ->through(fn (object $transaction): array => $this->formatTransactionRow($transaction));
+    }
 
-                return [
-                    'id' => (int) $transaction->row_id,
-                    'period' => (string) $transaction->period,
-                    'direction' => (string) $transaction->in_out,
-                    'category' => match ($direction) {
-                        'OUT' => 'Pemakaian',
-                        'IN' => 'Penambahan',
-                        default => 'Lainnya',
-                    },
-                    'transactionType' => (string) $transaction->transaction_type,
-                    'stone' => (string) $transaction->stone_name,
-                    'pcs' => $this->formatPcs($pcs),
-                    'crt' => filled($transaction->crt)
-                        ? number_format((float) $transaction->crt, 4, '.', '')
-                        : null,
-                    'signedPcs' => $this->formatPcs(
-                        $direction === 'OUT' ? -$pcs : $pcs,
-                    ),
-                    'productionNo' => filled($transaction->spk_no)
-                        ? (string) $transaction->spk_no
-                        : null,
-                    'documentNo' => filled($transaction->document_no)
-                        ? (string) $transaction->document_no
-                        : null,
-                    'mountingDocumentId' => in_array($transactionTypeId, [7, 8, 9], true)
-                        && $refRowId > 0
-                        ? $refRowId
-                        : null,
-                    'notes' => filled($transaction->notes)
-                        ? (string) $transaction->notes
-                        : (filled($transaction->txt) ? (string) $transaction->txt : null),
-                    'createdBy' => filled($transaction->created_by)
-                        ? (string) $transaction->created_by
-                        : null,
-                    'createdDate' => filled($transaction->created_date)
-                        ? (string) $transaction->created_date
-                        : null,
-                ];
-            });
+    /**
+     * @return list<array<string, int|string|null>>
+     */
+    public function exportRows(
+        int $periodId,
+        string $search,
+        ?string $dateFrom,
+        ?string $dateTo,
+        ?string $eventType,
+        string $sort = self::DEFAULT_TRANSACTION_SORT,
+        string $direction = self::DEFAULT_TRANSACTION_DIRECTION,
+    ): array {
+        $query = $this->filteredQuery($periodId, $search, $dateFrom, $dateTo, $eventType);
+        $this->applyTransactionSort($query, $sort, $direction);
+
+        return $query
+            ->get()
+            ->map(fn (object $transaction): array => $this->formatTransactionRow($transaction))
+            ->values()
+            ->all();
     }
 
     public function total(
@@ -713,6 +691,56 @@ class StoneLedger
         if ($sort !== 'name') {
             $query->orderBy('stone.name');
         }
+    }
+
+    /**
+     * @return array<string, int|string|null>
+     */
+    private function formatTransactionRow(object $transaction): array
+    {
+        $direction = strtoupper(trim((string) $transaction->in_out));
+        $pcs = (float) ($transaction->pcs ?? 0);
+        $transactionTypeId = (int) $transaction->transtype_id;
+        $refRowId = (int) $transaction->ref_row_id;
+
+        return [
+            'id' => (int) $transaction->row_id,
+            'period' => (string) $transaction->period,
+            'direction' => (string) $transaction->in_out,
+            'category' => match ($direction) {
+                'OUT' => 'Pemakaian',
+                'IN' => 'Penambahan',
+                default => 'Lainnya',
+            },
+            'transactionType' => (string) $transaction->transaction_type,
+            'stone' => (string) $transaction->stone_name,
+            'pcs' => $this->formatPcs($pcs),
+            'crt' => filled($transaction->crt)
+                ? number_format((float) $transaction->crt, 4, '.', '')
+                : null,
+            'signedPcs' => $this->formatPcs(
+                $direction === 'OUT' ? -$pcs : $pcs,
+            ),
+            'productionNo' => filled($transaction->spk_no)
+                ? (string) $transaction->spk_no
+                : null,
+            'documentNo' => filled($transaction->document_no)
+                ? (string) $transaction->document_no
+                : null,
+            'mountingDocumentId' => in_array($transactionTypeId, [7, 8, 9], true)
+                && $refRowId > 0
+                ? $refRowId
+                : null,
+            'notes' => filled($transaction->notes)
+                ? (string) $transaction->notes
+                : (filled($transaction->txt) ? (string) $transaction->txt : null),
+            'createdBy' => filled($transaction->created_by)
+                ? (string) $transaction->created_by
+                : null,
+            'createdDate' => filled($transaction->created_date)
+                ? (string) $transaction->created_date
+                : null,
+        ];
     }
 
     private function applyTransactionSort(Builder $query, string $sort, string $direction): void

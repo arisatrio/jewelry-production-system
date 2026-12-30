@@ -42,13 +42,15 @@ class DiamondDossierTransactionController extends Controller
 
     public function export(Request $request, DiamondDossierTransactionLog $log): BinaryFileResponse
     {
-        $filters = $this->validatedFilters($request, includePerPage: false);
+        $filters = $this->validatedExportFilters($request);
 
         $rows = $log->tableAvailable()
             ? $log->exportRows(
                 $filters['search'],
-                $filters['date_from'],
-                $filters['date_to'],
+                $filters['entry_date_from'],
+                $filters['entry_date_to'],
+                $filters['out_date_from'],
+                $filters['out_date_to'],
                 $filters['event_type'],
             )
             : [];
@@ -58,18 +60,69 @@ class DiamondDossierTransactionController extends Controller
             $filters['event_type'] !== null
                 ? Str::slug(DiamondDossierTransactionLog::eventLabel($filters['event_type']))
                 : null,
-            $filters['date_from'] !== null && $filters['date_to'] !== null
-                ? "{$filters['date_from']}_{$filters['date_to']}"
-                : ($filters['date_from'] ?? $filters['date_to']),
             $filters['search'] !== ''
                 ? Str::slug(Str::limit($filters['search'], 40, ''))
                 : null,
+            $filters['entry_date_from'] !== null && $filters['entry_date_to'] !== null
+                ? "masuk-{$filters['entry_date_from']}_{$filters['entry_date_to']}"
+                : ($filters['entry_date_from'] ?? $filters['entry_date_to']),
+            $filters['out_date_from'] !== null && $filters['out_date_to'] !== null
+                ? "keluar-{$filters['out_date_from']}_{$filters['out_date_to']}"
+                : ($filters['out_date_from'] ?? $filters['out_date_to']),
         ]);
 
         return Excel::download(
             new DiamondDossierTransactionLogExport($rows),
             implode('-', $fileNameParts).'.xlsx',
         );
+    }
+
+    /**
+     * @return array{
+     *     search: string,
+     *     date_from: string|null,
+     *     date_to: string|null,
+     *     event_type: string|null,
+     *     entry_date_from: string|null,
+     *     entry_date_to: string|null,
+     *     out_date_from: string|null,
+     *     out_date_to: string|null
+     * }
+     */
+    private function validatedExportFilters(Request $request): array
+    {
+        $filters = $this->validatedFilters($request, includePerPage: false);
+
+        $dateFilters = Validator::make($request->only([
+            'entry_date_from',
+            'entry_date_to',
+            'out_date_from',
+            'out_date_to',
+        ]), [
+            'entry_date_from' => ['nullable', 'date_format:Y-m-d'],
+            'entry_date_to' => ['nullable', 'date_format:Y-m-d', 'after_or_equal:entry_date_from'],
+            'out_date_from' => ['nullable', 'date_format:Y-m-d'],
+            'out_date_to' => ['nullable', 'date_format:Y-m-d', 'after_or_equal:out_date_from'],
+        ])->validate();
+
+        return [
+            'search' => $filters['search'],
+            'date_from' => $filters['date_from'],
+            'date_to' => $filters['date_to'],
+            'event_type' => $filters['event_type'],
+            'entry_date_from' => filled($dateFilters['entry_date_from'] ?? null)
+                ? (string) $dateFilters['entry_date_from']
+                : null,
+            'entry_date_to' => filled($dateFilters['entry_date_to'] ?? null)
+                ? (string) $dateFilters['entry_date_to']
+                : null,
+            'out_date_from' => filled($dateFilters['out_date_from'] ?? null)
+                ? (string) $dateFilters['out_date_from']
+                : null,
+            'out_date_to' => filled($dateFilters['out_date_to'] ?? null)
+                ? (string) $dateFilters['out_date_to']
+                : null,
+        ];
     }
 
     /**
