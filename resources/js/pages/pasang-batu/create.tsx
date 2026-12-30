@@ -171,7 +171,7 @@ export default function PasangBatuCreate({
                             pcs: string;
                             crt: string;
                             size: string;
-                            disposition: 'terpasang';
+                            disposition: 'pending';
                         }> = [];
 
                         for (let index = 0; index < count; index += 1) {
@@ -200,7 +200,7 @@ export default function PasangBatuCreate({
                                     pcs: mounted.pcs ?? '',
                                     crt: mounted.crt ?? '',
                                     size: mounted.size ?? '',
-                                    disposition: 'terpasang',
+                                    disposition: 'pending',
                                 });
                             }
                         }

@@ -4,7 +4,6 @@ import { Option } from '@ui5/webcomponents-react/Option';
 import { Select } from '@ui5/webcomponents-react/Select';
 import { Text } from '@ui5/webcomponents-react/Text';
 import { useState, type ReactNode } from 'react';
-import { pasangBatuStonesFromFormState } from '@/components/pasang-batu/pasang-batu-stone-form-preview';
 import {
     displayCell,
     displayCrt,
@@ -187,6 +186,27 @@ function microStoneDisplay(
     );
 }
 
+function dossierAllocatedLabel(
+    meta: PasangBatuDiamondOption | null,
+    mounted: MountedStoneLine,
+): string {
+    if (meta !== null) {
+        const parts = [
+            meta.code?.trim(),
+            meta.certificate?.trim(),
+            meta.label?.trim(),
+        ].filter((part) => part !== undefined && part !== '');
+
+        if (parts.length > 0) {
+            return parts[0] ?? '—';
+        }
+    }
+
+    const code = mounted.diamond_code.trim();
+
+    return code !== '' ? code : '—';
+}
+
 function dispositionButtons(
     disposition: PasangBatuMountedDisposition | 'terpasang' | 'return',
     onTerpasang: () => void,
@@ -236,16 +256,6 @@ export function PasangBatuStoneEditor({
         emptySettingStoneDraft,
     );
     const [diamondDraftId, setDiamondDraftId] = useState('');
-
-    const batchPreview = pasangBatuStonesFromFormState({
-        settingStones,
-        returnStones,
-        diamonds,
-        mountedStones,
-        stoneOptions,
-        shapeOptions,
-        diamondOptions,
-    });
 
     const mountedByBatch = new Map(
         mountedStones.map((line) => [line.batch_key, line]),
@@ -381,7 +391,7 @@ export function PasangBatuStoneEditor({
         setDiamondDraftId('');
     };
 
-    const settingRows = settingStones.map((line) => [
+    const microSettingRows = settingStones.map((line) => [
         microStoneDisplay(line, stoneOptions),
         displayCell(line.pcs),
         displayCrt(line.crt),
@@ -393,7 +403,7 @@ export function PasangBatuStoneEditor({
         ),
     ]);
 
-    const returnRows = returnStones.map((line) => [
+    const microReturnRows = returnStones.map((line) => [
         microStoneDisplay(line, stoneOptions),
         displayCell(line.pcs),
         displayCrt(line.crt),
@@ -405,35 +415,87 @@ export function PasangBatuStoneEditor({
         ),
     ]);
 
-    const dossierCombinedRows = dossierRows.map(({ diamond, mounted }) => {
+    const dossierPendingRows = dossierRows.filter(
+        ({ mounted }) => mounted.disposition === 'pending',
+    );
+    const dossierTerpasangRows = dossierRows.filter(
+        ({ mounted }) => mounted.disposition === 'terpasang',
+    );
+    const dossierReturnRows = dossierRows.filter(
+        ({ mounted }) => mounted.disposition === 'return',
+    );
+
+    const dossierMicroStyleRow = ({
+        diamond,
+        mounted,
+    }: {
+        diamond: DiamondLine;
+        mounted: MountedStoneLine;
+    }) => {
         const meta = resolveDiamondMeta(diamondOptions, diamond.diamond_id);
+        const disposition =
+            mounted.disposition === 'return'
+                ? 'return'
+                : mounted.disposition === 'terpasang'
+                  ? 'terpasang'
+                  : 'pending';
 
         return [
-            displayCell(meta?.code ?? meta?.label),
-            displayCell(meta?.certificate),
-            displayCell(meta?.label),
-            displayCell(meta?.shape),
-            displayCrt(meta?.crt ?? mounted.crt),
+            displayCell(dossierAllocatedLabel(meta, mounted)),
             displayCell(mounted.pcs),
-            displayCell(mounted.size),
+            displayCrt(
+                mounted.crt.trim() !== ''
+                    ? mounted.crt
+                    : (meta?.crt ?? null),
+            ),
             dispositionButtons(
-                mounted.disposition === 'return'
-                    ? 'return'
-                    : mounted.disposition === 'terpasang'
-                      ? 'terpasang'
-                      : 'pending',
+                disposition,
                 () => setDossierDisposition(mounted, 'terpasang'),
                 () => setDossierDisposition(mounted, 'return'),
                 () => removeDossierRow(mounted),
             ),
         ];
-    });
+    };
+
+    const settingRows = [
+        ...microSettingRows,
+        ...dossierPendingRows.map((row) => dossierMicroStyleRow(row)),
+    ];
+
+    const returnRows = [
+        ...microReturnRows,
+        ...dossierReturnRows.map((row) => dossierMicroStyleRow(row)),
+    ];
+
+    const dossierTerpasangTableRows = dossierTerpasangRows.map(
+        ({ diamond, mounted }) => {
+            const meta = resolveDiamondMeta(diamondOptions, diamond.diamond_id);
+
+            return [
+                displayCell(meta?.code ?? meta?.label),
+                displayCell(meta?.certificate),
+                displayCell(meta?.label),
+                displayCell(meta?.shape),
+                displayCrt(meta?.crt ?? mounted.crt),
+                displayCell(mounted.pcs),
+                displayCell(mounted.size),
+                dispositionButtons(
+                    'terpasang',
+                    () => setDossierDisposition(mounted, 'terpasang'),
+                    () => setDossierDisposition(mounted, 'return'),
+                    () => removeDossierRow(mounted),
+                ),
+            ];
+        },
+    );
 
     return (
         <section className="spkShowSection spkBatuPanelSection spkPasangBatuBatchSection">
             <p className="spkPasangBatuBatchNote">
-                Baris dossier berstatus <strong>Terpasang</strong> masuk ringkasan
-                dan tampilan detail dokumen.
+                Batu dossier yang sudah dialokasikan muncul di{' '}
+                <strong>Setting batu</strong>. Tandai{' '}
+                <strong>Terpasang</strong> agar pindah ke tabel Batu Terpasang
+                dan masuk ringkasan dokumen.
             </p>
 
             <div className="spkPasangBatuAddSection">
@@ -544,13 +606,7 @@ export function PasangBatuStoneEditor({
                     title="Setting batu"
                     columns={['Batu', 'Pcs', 'Crt', 'Aksi']}
                     rows={settingRows}
-                    emptyMessage="Belum ada batu setting."
-                />
-                <PasangBatuFormStoneTable
-                    title="Retur batu"
-                    columns={['Batu', 'Pcs', 'Crt', 'Aksi']}
-                    rows={returnRows}
-                    emptyMessage="Belum ada batu retur."
+                    emptyMessage="Belum ada batu setting atau dialokasikan."
                 />
                 <PasangBatuFormStoneTable
                     title="Batu Terpasang"
@@ -564,8 +620,14 @@ export function PasangBatuStoneEditor({
                         'Ukuran',
                         'Aksi',
                     ]}
-                    rows={dossierCombinedRows}
+                    rows={dossierTerpasangTableRows}
                     emptyMessage="Belum ada batu terpasang."
+                />
+                <PasangBatuFormStoneTable
+                    title="Retur batu"
+                    columns={['Batu', 'Pcs', 'Crt', 'Aksi']}
+                    rows={returnRows}
+                    emptyMessage="Belum ada batu retur."
                 />
             </div>
 

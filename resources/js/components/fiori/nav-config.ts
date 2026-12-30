@@ -64,6 +64,7 @@ export const defaultPrimaryNavItems: ShellNavItem[] = [
 
 export const defaultModuleNavItems: ShellNavItem[] = [
     { text: 'SPK', href: spkIndex.url() },
+    { text: 'SPK Diamond', href: spkDiamondIndex.url() },
 ];
 
 export const defaultAnalyticsSubmenus: ShellNavItem[] = [
@@ -117,10 +118,6 @@ export const defaultInventorySubmenus: ShellNavItem[] = [
             {
                 text: 'Transaksi Batu Mikro',
                 href: stoneTransactionsIndex.url(),
-            },
-            {
-                text: 'SPK Diamond',
-                href: spkDiamondIndex.url(),
             },
         ],
     },
