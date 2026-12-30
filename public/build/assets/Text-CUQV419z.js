@@ -1,1 +1,0 @@
-import{Fa as e}from"./app-Cs2GO_Fj.js";import"./Text-CU4H2th2.js";var t=e(`ui5-text`,[`emptyIndicatorMode`,`maxLines`],[],[],[]);t.displayName=`Text`;export{t};

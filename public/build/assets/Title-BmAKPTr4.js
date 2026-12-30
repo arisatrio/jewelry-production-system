@@ -1,1 +1,0 @@
-import{Fa as e}from"./app-Cs2GO_Fj.js";var t=e(`ui5-title`,[`level`,`size`,`wrappingType`],[],[],[]);t.displayName=`Title`;export{t};
